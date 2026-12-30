@@ -1,0 +1,32 @@
+{
+  "plugin": "game-movie-night",
+  "version": "0.7.0",
+  "files": {
+    "README.md": "sha256:fa40927bc7a723de561bddb321a1c8cd256c1419e29fe1ff465fa95993dbb900",
+    "app/hls.light.min.js": "sha256:f7e2119b620b9e46b765e9fb85c4ef8a6295b07cf29b87907425103d76518a7f",
+    "app/movie-night.js": "sha256:edfce14012621f7c85e25d69d5eb88a63f4d067d734724382dff248650ccce74",
+    "convert.py": "sha256:2fa3e554b719defe5576e19556ef65e6279297f9cfb29d0f2f96dc648d3fecd3",
+    "copies.py": "sha256:3ffb330a102c4ed177e90856dfb90d1711cbd022e5c90a21a7a70d6a7038f242",
+    "daemon.py": "sha256:47e703ef4f99ef45dfb93f01763f391561ae13dd9bdb70d610281cfd54f7aa5c",
+    "ears.py": "sha256:2f44cba8d4bbf48b71774f85b9c2fbc4f1dd4e0d620a847dcfd0ba5177dfd8d7",
+    "eyes.py": "sha256:59702347118bc346c004067aea2e8dff4a6b34349bce9dc91ad13eec9bc95e7a",
+    "games/movie-night/engine.py": "sha256:8a6665bb851e0d1d1aa81797aee37625aec2ef7873b1ac39a9ceb5340c6615cf",
+    "games/movie-night/meta.json": "sha256:1c28b93a3f007f784f4bc4dd425173d2a1fe005c1a76e9a6930991cd636d5d83",
+    "hooks/ghost.py": "sha256:53d29a30f8d48970b3ea0615b6063ab04f77a88b3ae8bf3954b746127d79d954",
+    "movie_files.py": "sha256:42f62a7f3522fff2540717b06ef3f3fd0d0c575c5bddd8531a974375ce58f573",
+    "plugin.json": "sha256:7d4686aeeedb7e05aa1b045109d457a04860cebf92a3215faafc214de05b6bda",
+    "routes/files.py": "sha256:303ee863bc078900eed77865fa6bab4a7a422b91a89535c43378393755fcdba4",
+    "sources.py": "sha256:bcf29d64f4f6b3408e9d3525c06c5d2b8e6f50bcbddb2c3416166f334ab35af4",
+    "tests/_opener.py": "sha256:027361843e79b17834c2c173bc2d19c533e989c3fb2ace2529cd0093b57d4d2d",
+    "tests/conftest.py": "sha256:ab0d68715d39f193048adb6a29c0cf0a30dbf49b0bebaa9f7823ccab813ff09d",
+    "tests/test_copies.py": "sha256:c5a0cdc61c16d1d77e4893e9ff91da9115a675457dda7515f6217e342f090918",
+    "tests/test_devices.py": "sha256:e98f8d1de51647c8fc9c53843d685074d15ee03c55d895fcae0a48404e544c71",
+    "tests/test_ears.py": "sha256:0e7ce66d57393d0197719bee9d808e4d4914f9c1e1b96481d96219121516f74e",
+    "tests/test_eyes.py": "sha256:8474b9b8a2c5e86a3751df1e80b89ce0ec64837564eaa928eb723f2a5684f955",
+    "tests/test_movie_files.py": "sha256:6ef04a234c6c42a2e92edec4f051d06440c7b8bae675300b1f47b43926a1c8eb",
+    "tests/test_sources.py": "sha256:952add4e83786c6627ae961049b3711821c62311d23b6a968c0998638a96cf34",
+    "tests/test_watch.py": "sha256:8923caf636eabd2d0834042dd20ff618d586251ee9c5c45ffcb5a98fcaca30f5",
+    "watch.py": "sha256:061a4d33ccb932b1f010553e541f43a994b362a6989be1590fbf8ff271115ee3"
+  },
+  "signature": "fCX0XMt7CzVyBqEKif5TQ3bzpVeY/IWCnaWwsyFqZSov7YP0NPtH4paLeQQ9H3en1OS3FNevIJaqLWmGeJDKDQ=="
+}
