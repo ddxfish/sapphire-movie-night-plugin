@@ -3,7 +3,7 @@
   "short_display_name": "Movie Night",
   "display_name": "Game: Movie Night",
   "description": "Movie Night for the Game Room: your films and shows, from folders you pick on the Sapphire machine or on a NAS, played in the app with her on the couch. She is shown a sheet of frames of the stretch since her last line with its dialogue, and says what she'd say out loud.",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "min_core_version": "2.18.3",
   "emoji": "🎬",
   "author": "Krem & Claude",
@@ -12,6 +12,7 @@
   "privacy_aware": true,
   "surfaces": ["game"],
   "capabilities": {
+    "tools": ["tools/movie_tools.py"],
     "games": [
       {
         "id": "movie-night",
@@ -68,7 +69,11 @@
       {"method": "GET", "path": "copy/{kind}/{vid}", "handler": "routes/files.py:copy_state", "live": true, "class": "files"},
       {"method": "GET", "path": "hls/{kind}/{vid}/{name}", "handler": "routes/files.py:hls", "media": true, "class": "files"},
       {"method": "POST", "path": "beat", "handler": "routes/files.py:beat", "class": "chat"},
-      {"method": "POST", "path": "look", "handler": "routes/files.py:look", "class": "chat"}
+      {"method": "POST", "path": "look", "handler": "routes/files.py:look", "class": "chat"},
+      {"method": "GET", "path": "cast", "handler": "routes/files.py:cast_get", "class": "read"},
+      {"method": "POST", "path": "cast", "handler": "routes/files.py:cast_start", "class": "devices"},
+      {"method": "DELETE", "path": "cast", "handler": "routes/files.py:cast_stop", "class": "devices"},
+      {"method": "POST", "path": "cast/do", "handler": "routes/files.py:cast_do", "class": "devices"}
     ]
   }
 }

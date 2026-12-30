@@ -323,3 +323,64 @@ def look(body=None, **_):
     if not chat:
         return {'error': 'not a Movie Night session'}, 400
     return {'frames': watch.look(chat)}
+
+
+# ── the film on a board's glass (cast.py, first stage) ──
+
+def cast_get(query=None, **_):
+    """The boards a film can be shown on, and what this session's board is doing."""
+    import cast
+    chat = _session(query)
+    if not chat:
+        return {'error': 'not a Movie Night session'}, 400
+    return {'boards': cast.boards(), 'cast': cast.status(chat)}
+
+
+def cast_start(body=None, **_):
+    import cast
+    body = body or {}
+    chat = _session(body)
+    if not chat:
+        return {'error': 'not a Movie Night session'}, 400
+    if watch._private(chat).get('private_chat'):
+        # as a Game Room table on a glass: the picture and the sound cross the house's WiFi unencrypted
+        return {'error': 'A private session is not shown on a board.'}, 403
+    vid = str(body.get('id') or '')
+    film = sources.resolve(vid)
+    if not film:
+        return {'error': 'No such film.'}, 404
+    try:
+        t = max(0.0, float(body.get('t') or 0))
+        if t != t or t == float('inf'):
+            raise ValueError(t)
+    except (TypeError, ValueError):
+        return {'error': 'where the film starts must be a number of seconds'}, 400
+    try:
+        cast.start(chat, body.get('device'), vid, film, t)
+    except LookupError as e:
+        return {'error': f'That board cannot show a film: {e}'}, 400
+    except RuntimeError as e:
+        return {'error': str(e)}, 409
+    return {'ok': True, 'cast': cast.status(chat)}
+
+
+def cast_stop(body=None, query=None, **_):
+    import cast
+    chat = _session(body) or _session(query)
+    if not chat:
+        return {'error': 'not a Movie Night session'}, 400
+    t = cast.stop(chat)
+    return {'ok': True, 'stopped': t is not None, 't': t}       # where the film was: a browser goes on from there
+
+
+def cast_do(body=None, **_):
+    """The room's page as the remote of a film on a board: play, pause, seek, volume (watch.control)."""
+    body = body or {}
+    chat = _session(body)
+    if not chat:
+        return {'error': 'not a Movie Night session'}, 400
+    import cast
+    if cast.status(chat) is None:
+        return {'error': 'No film of this session is on a board.'}, 409
+    said, ok = watch.control(chat, body.get('action'), to=body.get('to'), level=body.get('level'), by='person')
+    return {'ok': bool(ok), 'said': said, 'cast': cast.status(chat)}

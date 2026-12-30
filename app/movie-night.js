@@ -19,7 +19,7 @@ import { getSttEnabled, getSttReady, getIsProc } from '/static/core/state.js';
 import { hasPendingUploadImages, getPendingUploadImages, removePendingUploadImage } from '/static/ui-images.js';
 import { updateImagePreviewArea } from '/static/handlers/send-handlers.js';
 
-console.log('[MOVIE] board 0.7.0');
+console.log('[MOVIE] board 0.9.0');
 const GAME = 'movie-night';
 const API = '/api/plugin/game-movie-night/';
 const LS_TAB = 'movie:tab', LS_SORT = 'movie:sort', LS_CANT = 'movie:cant:';
@@ -96,6 +96,14 @@ const CSS = `
 .mn-ask { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); display:none; gap:10px; z-index:4; }
 .mn-ask.on { display:flex; }
 .mn-ask button { border:1px solid rgba(255,255,255,0.4); background:rgba(0,0,0,0.8); color:#fff; border-radius:8px; padding:10px 18px; cursor:pointer; }
+.mn-onboard { position:absolute; inset:0; z-index:1; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:#05070b; color:#fff; text-align:center; padding:20px; }
+.mn-onboard.on { display:flex; }
+.mn-ob-where { font-size:1.15em; }
+.mn-ob-time { font-size:1.6em; font-variant-numeric:tabular-nums; }
+.mn-ob-row { display:flex; gap:10px; }
+.mn-ob-row button { border:1px solid rgba(255,255,255,0.4); background:rgba(255,255,255,0.06); color:#fff; border-radius:8px; padding:10px 18px; cursor:pointer; font-size:1em; min-width:72px; }
+.mn-ob-row button:disabled { opacity:0.5; cursor:default; }
+.mn-ob-tip { margin:0; max-width:420px; font-size:0.85em; opacity:0.7; line-height:1.4; }
 .mn-undo { border:0; background:transparent; color:var(--accent,#5ab0ff); cursor:pointer; padding:0 4px; text-decoration:underline; }
 .gr-stagecol:fullscreen { background:#000; padding:0; gap:0; }
 .gr-stagecol:fullscreen .mn-stage { border-radius:0; }
@@ -110,6 +118,7 @@ let P = null;          // the playing film, when there is one
 
 export const game = {
     id: GAME,
+    ownCast: true,              // 📺 on the film puts it on a board with its sound: the room's own stage cast is not offered
     async mount(el, ctx) {
         shut();
         if (!document.getElementById('mn-css')) {
@@ -117,7 +126,7 @@ export const game = {
         }
         G = { el, ctx, files: [], sources: [], tab: load(LS_TAB) || 'all', sort: load(LS_SORT) || 'name', q: '',
               settings: {}, watching: null, msg: '', bad: false, picker: null,
-              toolsChecked: false, quiet: 0, unsubs: [busOn('voice_turn_end', herTurnEnds)] };
+              toolsChecked: false, quiet: 0, unsubs: [busOn('voice_turn_end', herTurnEnds), busOn('movie_night_do', (d) => doThese(d?.do, d?.chat, d?.board))] };
         const me = G;
         let st = ctx.state();
         try {
@@ -130,6 +139,13 @@ export const game = {
         if (G !== me) return;
         G.settings = gs?.settings || {};
         await refresh();
+        let c = await castState();
+        if (!c && G === me) c = await castState();                  // once more: a film on a board must not be played here as well
+        if (G !== me) return;
+        G.boards = c?.boards || [];
+        G.cast = c?.cast || null;
+        // a film of this session is on a board (the room was closed and opened again): this page is its remote
+        if (G.cast && G.files.some(x => x.id === G.cast.id)) { play(G.cast.id); return; }
         if (G === me) { shelf(); sendBeat(null); }                  // the shelf: the server knows no film is on
     },
     unmount() { shut(); document.getElementById('mn-css')?.remove(); },
@@ -438,7 +454,11 @@ function play(id) {
         || (G.watching?.id === id ? { id, title: G.watching.title || 'the film' } : null);
     if (!f) return;
     const w = G.watching;
-    const startAt = (w && w.id === id && !w.done && w.t > 5) ? w.t : 0;
+    if (G.cast && G.cast.id !== id) {                                // another film of this session is on a board: this one takes its place
+        post(API + 'cast', { session: G.ctx.session() }, false, 'DELETE').catch(() => {});
+        G.cast = null;
+    }
+    const startAt = G.cast ? G.cast.t : (w && w.id === id && !w.done && w.t > 5) ? w.t : 0;
     G.msg = '';
     // controlsList: the player's own fullscreen button would fullscreen the bare
     // <video> and leave her caption, the talk button and these words behind.
@@ -449,11 +469,24 @@ function play(id) {
           <button type="button" id="mn-voice" title="Her voice"></button>
           <button type="button" id="mn-talk" title="Hold and speak (or hold T): she gets your words with the frames of the last stretch">🎤</button>
           <button type="button" id="mn-cc" title="Subtitles: where her dialogue comes from, and a file of your own for this film">CC</button>
+          <button type="button" id="mn-cast" style="display:none" title="Play this film on a board's screen, with its sound (a satellite with a glass)">📺</button>
           <button type="button" id="mn-copy" title="No picture, or no sound? Make a copy this browser can play">🔁</button>
           <button type="button" id="mn-full" title="Fullscreen (F)">⛶</button>
           <button type="button" id="mn-quit" title="Back to the shelf">⏏</button>
         </div>
         <div class="mn-cc" id="mn-cc-box"><p id="mn-cc-words"></p><button type="button" id="mn-cc-give">Add a subtitle file</button><button type="button" id="mn-cc-take" style="display:none">Remove my file</button><input type="file" id="mn-cc-file" accept=".srt,.vtt,.ass,.ssa,.txt" style="display:none"></div>
+        <div class="mn-cc" id="mn-cast-box"></div>
+        <div class="mn-onboard" id="mn-onboard">
+          <div class="mn-ob-where">Playing on <b id="mn-ob-dev"></b></div>
+          <div class="mn-ob-time" id="mn-ob-time"></div>
+          <div class="mn-ob-row">
+            <button type="button" data-do="back" title="Back 30 seconds">⏪ 30</button>
+            <button type="button" data-do="toggle" id="mn-ob-toggle" title="Pause or play">Pause</button>
+            <button type="button" data-do="fwd" title="Ahead 30 seconds">30 ⏩</button>
+          </div>
+          <div class="mn-ob-row"><button type="button" data-do="here">Back to this screen</button></div>
+          <p class="mn-ob-tip">To talk to her there, tap the middle of the board's picture once and speak: the film pauses, she answers on the board, and it goes on.</p>
+        </div>
         <div class="mn-talking" id="mn-talking">● listening</div>
         <div class="mn-say" id="mn-say"></div>
         <div class="mn-err" id="mn-err"></div>
@@ -464,6 +497,7 @@ function play(id) {
     const stage = G.el.querySelector('#mn-stage'), video = G.el.querySelector('#mn-video');
     const run = P = {
         id, title: f.title, stage, video, base: 1, ducked: false, talking: false,
+        cast: G.cast && G.cast.id === id ? { ...G.cast } : null,       // on a board's glass: this page is its remote, the server plays it
         ended: false, listeners: [], timers: [], lastCheck: Date.now(), facts: null, subs: '', track: null,
         // startAt = where the film is going; arrived = it is playing from there. Until it has
         // arrived, where you ARE is startAt, whatever the <video> says (0, while it loads)
@@ -502,7 +536,7 @@ function play(id) {
         if (run.lane !== 'direct') return;                           // a copy starts where its player was told to
         if (run.startAt && run.startAt < (video.duration || Infinity) - 10) video.currentTime = run.startAt;
         else run.startAt = 0;
-        video.play().catch(() => stageWord(run, 'Press play to start the film.'));
+        if (!run.cast) video.play().catch(() => stageWord(run, 'Press play to start the film.'));      // on a board: not here too
         info(run);
     });
     on(video, 'error', () => {
@@ -524,7 +558,10 @@ function play(id) {
     on(video, 'ended', () => onEnded(run));
     // the end of a film fires pause first: that one belongs to the credits
     on(video, 'pause', () => { if (!video.ended) checkpoint(run); info(run); beatSoon(run); });
-    on(video, 'play', () => { run.ended = false; info(run); beatSoon(run); });   // playing again after the credits = watching again
+    on(video, 'play', () => {
+        if (run.cast) { video.pause(); return; }                     // the film is on a board: a media key or a headset button does not play it here as well
+        run.ended = false; info(run); beatSoon(run);                 // playing again after the credits = watching again
+    });
     on(video, 'seeked', () => seeked(run));
     on(video, 'volumechange', () => { if (!run.ducked) run.base = video.volume; });
     on(video, 'dblclick', (e) => { e.preventDefault(); fullscreen(run); });
@@ -542,7 +579,24 @@ function play(id) {
     stage.querySelector('#mn-fromstart').onclick = (e) => { run.hold = run.startAt; run.startAt = 0; e.target.classList.remove('on'); stageWord(run, 'From the start, then.'); stage.focus(); };
     stage.querySelector('#mn-again').onclick = (e) => { e.target.classList.remove('on'); copyAgain(run); stage.focus(); };
     stage.querySelectorAll('#mn-ask button').forEach(b => b.onclick = () => { stage.querySelector('#mn-ask').classList.remove('on'); makeCopyInstead(run, b.dataset.what); stage.focus(); });
-    stage.querySelector('#mn-quit').onclick = () => { teardown(); if (G) { refresh().then(() => G && shelf()); } };
+    stage.querySelector('#mn-quit').onclick = async () => {
+        if (run.cast) await castStop(run, false);                       // the shelf: the film leaves the board too
+        teardown();
+        if (G) { refresh().then(() => G && shelf()); }
+    };
+    const castBox = stage.querySelector('#mn-cast-box');
+    stage.querySelector('#mn-cast').onclick = () => {
+        const boards = G?.boards || [];
+        if (run.cast) { castStop(run, true); return; }
+        if (boards.length === 1) { castStart(run, boards[0].id); return; }
+        castBox.innerHTML = '<p>Play this film on:</p>' + boards.map(b => `<button type="button" data-board="${G.ctx.esc(b.id)}">${G.ctx.esc(b.id)}</button>`).join('');
+        castBox.querySelectorAll('[data-board]').forEach(b => b.onclick = () => { castBox.classList.remove('on'); castStart(run, b.dataset.board); });
+        castBox.classList.toggle('on');
+    };
+    on(stage, 'pointerdown', (e) => { if (!e.target.closest?.('#mn-cast-box, #mn-cast')) castBox.classList.remove('on'); });
+    stage.querySelectorAll('#mn-onboard [data-do]').forEach(b => b.onclick = () => { castPress(run, b.dataset.do); stage.focus(); });
+    stage.querySelector('#mn-cast').style.display = (G.boards || []).length || run.cast ? '' : 'none';
+    castPaint(run);
     stage.querySelector('#mn-voice').onclick = () => { roomVoice()?.click(); paintVoice(run); stage.focus(); };
     const ccBox = stage.querySelector('#mn-cc-box'), ccFile = stage.querySelector('#mn-cc-file');
     stage.querySelector('#mn-cc').onclick = () => { ccPaint(run); ccBox.classList.toggle('on'); stage.focus(); };
@@ -555,6 +609,7 @@ function play(id) {
     every(() => duckTick(run), 250);
     every(() => tick(run), 1000);
     every(() => sendBeat(run), BEAT_MS);
+    every(() => castPoll(run), 2000);
     paintVoice(run);
     if (voiceOff()) tell('Her voice is off, so her lines will only show as words. The 🔇 at the top right turns it on.', false, 12000);
     stage.focus();
@@ -815,7 +870,7 @@ async function attachHls(run, url) {
     const from = Math.max(0, Math.min(run.startAt || 0, done ? Infinity : (run.copy.ready || 0) - 8));
     run.target = from;
     if (from < (run.startAt || 0) - 2) run.own = true;               // the board's own step back (the copy is not that far): the server is told it is no skip of the person's
-    const begin = () => v.play().catch(() => stageWord(run, 'Press play to start the film.'));
+    const begin = () => { if (!run.cast) v.play().catch(() => stageWord(run, 'Press play to start the film.')); };
     if (!Hls || !Hls.isSupported()) {
         // an iPhone before iOS 17 has no Media Source and plays HLS by itself
         if (!v.canPlayType('application/vnd.apple.mpegurl')) { stageWord(run, "This browser can't play copies either (no Media Source support)."); return; }
@@ -902,6 +957,11 @@ function info(run) {
     const v = run.video;
     const hers = run.nextIn != null && !v.paused && !run.ended ? ` · her next line ${run.nextIn < 8 ? 'soon' : 'in about ' + clock(run.nextIn)}` : '';
     const c = run.copy, len = lengthOf(run);
+    if (run.cast) {
+        const k = run.cast;
+        G.ctx.stageInfo(`${G.ctx.esc(run.title)} · ${clock(k.t)}${len ? ' / ' + clock(len) : ''} · on ${G.ctx.esc(k.device)}${k.ended ? ' · ended' : k.paused ? ' · paused' : ''}`);
+        return;
+    }
     const copy = c && c.state === 'running' ? ` · copy ready to ${clock(c.ready)}${c.speed ? ` (${c.speed}x)` : ''}` : '';
     G.ctx.stageInfo(`${G.ctx.esc(run.title)} · ${clock(v.currentTime)}${len ? ' / ' + clock(len) : ''}${v.paused && !run.ended ? ' · paused' : ''}${copy}${hers}`);
 }
@@ -933,6 +993,14 @@ function keys(run, e) {
     const k = (e.key || '').toLowerCase();                           // a key event made by autofill has no key
     if (k === TALK_KEY) { if (!e.repeat && !run.talking) startTalking(run); e.preventDefault(); return; }
     const v = run.video;
+    if (run.cast) {                                                  // on a board: the same keys work its film
+        if (k === ' ') castPress(run, 'toggle');
+        else if (k === 'arrowleft') castDo(run, 'seek', { to: '-10' });
+        else if (k === 'arrowright') castDo(run, 'seek', { to: '+10' });
+        else return;
+        e.preventDefault();
+        return;
+    }
     if (e.target === run.video && k !== 'f') return;                 // the player's own keys do the rest when it has focus (it has no F: its fullscreen is off)
     if (k === ' ') { v.paused ? v.play().catch(() => {}) : v.pause(); }
     else if (k === 'arrowleft') v.currentTime = Math.max(0, v.currentTime - 10);
@@ -974,7 +1042,7 @@ function seeked(run) {
 // continue from it, in this session, tomorrow too. `done` = the credits.
 function checkpoint(run, extra = {}, leaving = false) {
     if (!G || !run.video || (run.ended && !extra.done)) return;      // after the credits only the credits' own mark is kept
-    if (!extra.done) {
+    if (!extra.done && !run.cast) {
         // not playing from its place yet (still loading, a copy not there, an error): where you WERE stays what is saved
         if (!run.arrived) return;
         // watching "from the start meanwhile": the place you were is kept until the film has passed it
@@ -983,7 +1051,7 @@ function checkpoint(run, extra = {}, leaving = false) {
         if (!run.resumed && run.played < FIRST_SAVE_S && G.watching?.id && G.watching.id !== run.id && !G.watching.done) return;
     }
     const v = run.video, dur = Math.floor(lengthOf(run));
-    const args = { id: run.id, title: run.title, t: Math.floor(v.currentTime || 0), dur, ...extra };
+    const args = { id: run.id, title: run.title, t: Math.floor((run.cast ? run.cast.t : v.currentTime) || 0), dur, ...extra };
     // left during the credits: seen, not "continue at 1:52:00" for ever
     if (!args.done && dur > 600 && args.t > dur - Math.max(60, Math.min(300, dur * 0.04))) { args.done = true; args.t = 0; }
     run.lastCheck = Date.now();
@@ -1024,6 +1092,7 @@ function teardown() {
 
 async function sendBeat(run, leaving = false) {
     if (!G || (run && P !== run)) return;
+    if (run && run.cast) return;                                     // on a board: the server's own player says where the film is
     if (run && run.beating) { run.beatAgain = true; return; }        // a pause or a held T while a beat is out: sent right after it, not dropped
     const v = run?.video;
     const body = run
@@ -1031,12 +1100,13 @@ async function sendBeat(run, leaving = false) {
             paused: v.paused || !run.arrived || run.talking || run.sending, ended: run.ended }
         : { session: G.ctx.session(), board: BOARD, n: ++beatN, id: '' };
     if (run && run.own && run.arrived) { body.own = true; run.own = false; }     // the first beat from where the board itself put the film
+    if (run && run.did) body.did = run.did;                                      // what she asked of the player and it has done
     if (run) run.beating = true;
     const stop = new AbortController(), clockT = setTimeout(() => stop.abort(), 8000);      // a server that sits on one beat does not stop the rest
     try {
         const res = await post(API + 'beat', body, leaving, 'POST', leaving ? undefined : stop.signal);
         const d = await res.json().catch(() => ({}));
-        if (run && P === run && res.ok) { if ('deaf' in d) run.deaf = d.deaf || ''; subsAre(run, d.subs); run.nextIn = d.next_in ?? null; wrongClock(d.mode); stuck(d.stuck); }
+        if (run && P === run && res.ok) { if ('deaf' in d) run.deaf = d.deaf || ''; subsAre(run, d.subs); run.nextIn = d.next_in ?? null; wrongClock(d.mode); stuck(d.stuck); if (d.do) doThese(d.do); }
     } catch (_) { /* the next one */ }
     finally {
         clearTimeout(clockT);
@@ -1045,6 +1115,189 @@ async function sendBeat(run, leaving = false) {
             if (run.beatAgain && P === run) { run.beatAgain = false; sendBeat(run); }
         }
     }
+}
+
+// ── the film on a board ──────────────────────────────────────────────────────
+// 📺 puts the film on a satellite's screen with its sound (cast.py on the
+// server: the server is the player, the board is lent to the film). This page
+// is then the remote: the player here rests, the server's own beats say where
+// the film is, and the buttons ask the server (cast/do). "Back to this screen"
+// brings it back to where the board was. Leaving the ROOM leaves the film on
+// the board; the shelf button (⏏) takes it off.
+
+// What is on a board for this session, and the boards there are. null = the server did not answer:
+// that is NOT "nothing is on a board" (one failed poll took the page out of remote mode while the
+// film played on, and "press play here" then doubled it, scouts 2026-12-30).
+async function castState() {
+    if (!G) return null;
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 8000);
+    try {
+        const r = await fetch(`${API}cast?session=${encodeURIComponent(G.ctx.session())}`, { credentials: 'same-origin', signal: stop.signal });
+        return r.ok ? await r.json() : null;
+    } catch (_) { return null; }
+    finally { clearTimeout(t); }
+}
+
+function castPaint(run) {
+    if (P !== run) return;
+    const k = run.cast, box = run.stage.querySelector('#mn-onboard'), btn = run.stage.querySelector('#mn-cast');
+    box.classList.toggle('on', !!k);
+    btn.classList.toggle('on', !!k);
+    btn.title = k ? 'Bring the film back to this screen' : "Play this film on a board's screen, with its sound (a satellite with a glass)";
+    for (const id of ['#mn-talk', '#mn-copy', '#mn-full', '#mn-voice']) { const b = run.stage.querySelector(id); if (b) b.style.visibility = k ? 'hidden' : ''; }
+    if (!k) return;
+    const len = lengthOf(run) || k.dur || 0;
+    run.stage.querySelector('#mn-ob-dev').textContent = k.device;
+    run.stage.querySelector('#mn-ob-time').textContent = `${clock(k.t)}${len ? ' / ' + clock(len) : ''}${k.ended ? ' · ended' : k.paused ? ' · paused' : ''}`;
+    run.stage.querySelector('#mn-ob-toggle').textContent = k.paused || k.ended ? '▶ Play' : 'Pause';
+    info(run);
+}
+
+async function castStart(run, device) {
+    if (P !== run || run.cast || run.casting) return;
+    const v = run.video, t = placeOf(run), was = !v.paused;
+    run.casting = true;
+    v.pause();
+    try {
+        const res = await post(API + 'cast', { session: G.ctx.session(), device, id: run.id, t });
+        const d = await res.json().catch(() => ({}));
+        if (P !== run) {                                             // the film was put away while the board was being asked: it comes off the board too
+            if (res.ok && d.ok && G) post(API + 'cast', { session: G.ctx.session() }, false, 'DELETE').catch(() => {});
+            return;
+        }
+        if (!res.ok || !d.ok) {
+            tell(d.error || `The film could not be put on ${device}.`, true);
+            if (was) v.play().catch(() => {});
+            return;
+        }
+        run.cast = { device, t, dur: lengthOf(run), paused: false, ended: false, ...(d.cast || {}) };
+        run.castSaved = Date.now();
+        castPaint(run);
+    } catch (e) {
+        if (P === run) { tell(`The film could not be put on ${device}.`, true); if (was) v.play().catch(() => {}); }
+    } finally { run.casting = false; }
+}
+
+// The film comes off the board. `here`: it goes on in this browser from where the board was.
+async function castStop(run, here) {
+    const k = run.cast;
+    if (!k || run.stopping) return;
+    run.stopping = true;                                             // the poll does not read our own stop as "taken off elsewhere"
+    let t = k.t;
+    try {
+        const res = await post(API + 'cast', { session: G.ctx.session() }, false, 'DELETE');
+        const d = await res.json().catch(() => ({}));
+        if (typeof d.t === 'number') t = d.t;
+    } catch (_) { /* the server lost it already: the last place this page heard */ }
+    finally { run.stopping = false; }
+    if (P !== run || !run.cast) return;
+    castLeft(run, t, here);
+}
+
+function castLeft(run, t, play) {
+    const v = run.video, k = run.cast, len = lengthOf(run) || k?.dur || 0;
+    if (k) { k.t = t; checkpoint(run); }                             // where the board was, saved before the page stops being its remote
+    run.cast = null;
+    if (G) G.cast = null;
+    castPaint(run);
+    if (k?.ended || (len && t >= len - 1)) {                         // it ended on the board: seen, and not played again from the top here
+        run.ended = true;
+        info(run);
+        checkpoint(run, { t: 0, done: true });
+        sendBeat(run);
+        return;
+    }
+    run.startAt = run.target = t;
+    run.own = true;                                                  // the board's place taken over: no skip of the person's
+    try { v.currentTime = Math.max(0, Math.min(v.duration || Infinity, t)); } catch (_) { /* not loaded yet: startAt has it */ }
+    if (play) v.play().catch(() => stageWord(run, 'Press play to go on here.'));
+    sendBeat(run);
+    info(run);
+}
+
+async function castDo(run, action, extra = {}) {
+    if (P !== run || !run.cast) return;
+    try {
+        const res = await post(API + 'cast/do', { session: G.ctx.session(), action, ...extra });
+        const d = await res.json().catch(() => ({}));
+        if (P !== run || !run.cast) return;
+        if (!res.ok || !d.ok) tell(d.said || d.error || 'The board did not take that.', true);
+        if (d.cast) Object.assign(run.cast, d.cast);
+        castPaint(run);
+    } catch (_) { if (P === run) tell('The board could not be reached.', true); }
+}
+
+function castPress(run, what) {
+    const k = run.cast;
+    if (!k) return;
+    if (what === 'here') castStop(run, true);
+    else if (what === 'toggle') castDo(run, k.paused || k.ended ? 'play' : 'pause');
+    else if (what === 'back') castDo(run, 'seek', { to: '-30' });
+    else if (what === 'fwd') castDo(run, 'seek', { to: '+30' });
+}
+
+async function castPoll(run) {
+    if (P !== run || !run.cast || run.castPolling) return;
+    run.castPolling = true;
+    try {
+        const c = await castState();
+        if (P !== run || !run.cast || run.stopping || !c) return;    // no answer: the board is believed to be as it was
+        if (G) G.boards = c.boards || [];
+        if (!c.cast || c.cast.id !== run.id) {                       // taken off at the board or elsewhere, ended a while ago, or another film is on it now
+            const k = run.cast;
+            castLeft(run, k.t, false);
+            if (!run.ended) tell('The film is no longer on the board. Press play to go on here.', true, 12000);
+            return;
+        }
+        Object.assign(run.cast, c.cast);
+        if (c.cast.error && c.cast.error !== run.castErr) tell(`The film stopped on the board: ${c.cast.error}`, true, 12000);   // said once, not at every look
+        run.castErr = c.cast.error || '';
+        castPaint(run);
+        if (!run.cast.paused && !run.cast.ended && Date.now() - (run.castSaved || 0) > CHECKPOINT_S * 1000) {
+            run.castSaved = Date.now();
+            checkpoint(run);
+        }
+    } finally { run.castPolling = false; }
+}
+
+// ── her hand on the player ───────────────────────────────────────────────────
+// What she asked of the player with her tool (watch.control on the server):
+// play, pause, another place, the volume. It comes over the app's event bus at
+// once, and again in the reply to the next beat in case that word was missed;
+// each thing has a rising number and is done once. The beat sent right after
+// says it was done (`did`), which is what her tool waits for. Only the board
+// that holds the film does it. A word over the film says who moved it.
+
+function doThese(list, chat, board) {
+    const run = P;
+    if (!run || !G || !Array.isArray(list) || run.cast) return;      // on a board: its own player does what she asks
+    if (chat != null && chat !== G.ctx.session()) return;
+    if (board && board !== BOARD) return;                            // another page has the film
+    const v = run.video;
+    let did = false;
+    for (const c of list) {
+        const n = Number(c?.n) || 0;
+        if (!n || n <= (run.did || 0)) continue;                     // done already
+        run.did = n; did = true;
+        if (c.action === 'play') {
+            v.play().catch(() => tell('She pressed play, and the browser wants a press of yours first.', true));
+            tell('She pressed play.', false, 4000);
+        } else if (c.action === 'pause') {
+            v.pause();
+            tell('She paused the film.', false, 4000);
+        } else if (c.action === 'seek' && Number.isFinite(Number(c.t))) {
+            v.currentTime = Math.max(0, Math.min(v.duration || Infinity, Number(c.t)));
+            tell(`She moved the film to ${clock(Number(c.t))}.`, false, 4000);
+        } else if (c.action === 'volume' && Number.isFinite(Number(c.level))) {
+            const level = Math.max(0, Math.min(1, Number(c.level) / 100));
+            const duck = Math.max(0, Math.min(100, Number(G.settings?.duck ?? 30))) / 100;
+            run.base = level;
+            if (level > 0) v.muted = false;
+            v.volume = run.ducked ? level * duck : level;
+            tell(`She set the volume to ${Math.round(level * 100)}.`, false, 4000);
+        }
+    }
+    if (did) { clearTimeout(run.beatT); sendBeat(run); }
 }
 
 // Her turns keep failing (the server has tried several showings): said once,
@@ -1184,7 +1437,8 @@ function paintVoice(run) {
 
 function duckTick(run) {
     if (P !== run) return;
-    const speaking = run.talking || audio.isTtsPlaying() || audio.isLocalTtsPlaying();
+    // the room's own word too: a seat with a voice of its own may be spoken through a player the app's audio does not count
+    const speaking = run.talking || audio.isTtsPlaying() || audio.isLocalTtsPlaying() || !!G?.ctx.speaking?.();
     const level = Math.max(0, Math.min(100, Number(G?.settings?.duck ?? 30))) / 100;
     if (speaking && !run.ducked) { run.ducked = true; run.video.volume = Math.max(0, Math.min(1, run.base * level)); }
     else if (!speaking && run.ducked) { run.video.volume = run.base; run.ducked = false; }

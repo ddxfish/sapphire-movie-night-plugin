@@ -3,5 +3,11 @@
   "title": "Movie Night",
   "icon": "🎬",
   "desc": "Your films and shows, with her on the couch.",
-  "order": 6
+  "order": 6,
+  "tools": {
+    "label": "include movie tools",
+    "names": [
+      "movie_control"
+    ]
+  }
 }

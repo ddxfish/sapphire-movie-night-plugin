@@ -511,3 +511,116 @@ def test_one_boards_beat_count_does_not_stand_against_anothers(armed):
     out = pc(1002, 10)
     assert 'late' not in out and watch._watch[watch._key(CHAT)]['vid'] == vid
     assert pc(1001, 10) == {'ok': True, 'late': True}          # its own late beat is still dropped
+
+
+class TestHerHandOnThePlayer:
+    """watch.control: what she asks with her tool is put down for the board,
+    said to it at once, handed to it again on its next beat, and done once."""
+
+    @pytest.fixture
+    def said(self, monkeypatch):
+        out = []
+        monkeypatch.setattr(watch, '_publish', lambda chat, board, cmd: out.append((chat, board, dict(cmd))))
+        return out
+
+    def test_with_no_film_on_there_is_nothing_to_work(self, room, said):
+        watch.forget()
+        words, ok = watch.control(CHAT, 'pause', wait=0)
+        assert not ok and 'No film is on' in words and not said
+
+    def test_a_board_gone_quiet_is_no_film_either(self, armed, said):
+        armed.play(10)
+        armed.clock['now'] += watch.BEAT_STALE_S + 1
+        assert not watch.control(CHAT, 'pause', wait=0)[1] and not said
+
+    def test_status_only_looks(self, armed, said):
+        armed.play(10)
+        words, ok = watch.control(CHAT, 'status', wait=0)
+        assert ok and 'Border Run' in words and eyes.clock(armed.t) in words and 'playing' in words and not said
+
+    def test_what_seems_already_so_is_still_asked_of_the_player(self, armed, said):
+        """What a board last said is a beat old, and a browser says "paused" to hold her clock while
+        its person talks with the film still running: the player decides whether there is anything to do."""
+        armed.play(10)
+        armed.beat(paused=True)
+        words, ok = watch.control(CHAT, 'pause', wait=0)
+        assert ok and 'already' not in words and said[-1][2]['action'] == 'pause'
+        words, ok = watch.control(CHAT, 'play', wait=0)
+        assert ok and said[-1][2]['action'] == 'play'
+
+    def test_a_pause_reaches_the_board_and_her_answer_waits_for_it(self, armed, said):
+        armed.play(10)
+
+        def the_board_does_it(_secs):
+            n = said[-1][2]['n']
+            watch.beat(CHAT, {'id': armed.vid, 't': armed.t, 'dur': 120, 'paused': True, 'board': 'tv', 'did': n})
+        words, ok = watch.control(CHAT, 'pause', sleep=the_board_does_it)
+        assert ok and words.startswith('Paused at ' + eyes.clock(armed.t)) and 'play it again' in words
+        assert said == [(CHAT, 'tv', {'n': said[0][2]['n'], 'action': 'pause'})]
+        assert 'do' not in armed.beat(paused=True)                  # done: not handed to the board again
+
+    def test_a_word_the_board_missed_is_handed_over_on_its_beat_until_it_is_stale(self, armed, said):
+        armed.play(10)
+        words, ok = watch.control(CHAT, 'pause', wait=0)
+        assert ok and 'has not answered yet' in words
+        n = said[0][2]['n']
+        out = armed.beat()
+        assert [(c['n'], c['action']) for c in out['do']] == [(n, 'pause')]
+        armed.clock['now'] += watch.DO_KEEP_S
+        assert 'do' not in armed.beat(moved=0)                      # too old to spring on a person now
+
+    def test_each_thing_asked_has_a_higher_number_than_the_last(self, armed, said):
+        armed.play(10)
+        watch.control(CHAT, 'volume', level=40, wait=0)
+        watch.control(CHAT, 'volume', level='55.4', wait=0)
+        a, b = said[0][2], said[1][2]
+        assert b['n'] > a['n'] and (a['level'], b['level']) == (40, 55)
+        assert not watch.control(CHAT, 'volume', level='loud', wait=0)[1]
+        assert not watch.control(CHAT, 'rewind', wait=0)[1] and len(said) == 2
+
+    @pytest.mark.parametrize('to,t,want', [('+30', 50, 80), ('-90', 50, 0), ('1:02', 50, 62), ('0:01:10', 0, 70),
+                                           ('75', 0, 75), ('20s', 0, 20), ('+ 15', 50, 65), ('9:00', 50, 115)])
+    def test_where_a_seek_lands(self, to, t, want):
+        assert watch._place(to, t, 120) == pytest.approx(want)
+
+    @pytest.mark.parametrize('to', ['', None, 'later', '1:2:3:4', '-', 'nan', '1e99'])
+    def test_a_place_that_is_none(self, to):
+        assert watch._place(to, 50, 120) is None
+
+    def test_her_own_skip_is_told_as_hers(self, armed, said):
+        armed.play(20)
+        armed.her_turn()
+        armed.beat()
+        was = armed.t
+        words, ok = watch.control(CHAT, 'seek', to='+60', wait=0)
+        assert ok and said[-1][2]['t'] == pytest.approx(was + 60)
+        armed.beat(moved=60)                                        # the board did it: the film is there now
+        w = watch._watch[watch._key(CHAT)]
+        assert w['jump_by'] == 'her'
+        armed.play(20)
+        text = _shown()['text']
+        assert 'You skipped ahead' in text and 'Your person' not in text
+        armed.her_turn()
+        armed.beat()
+        assert w['jump'] is None and w['jump_by'] is None
+
+    def test_a_skip_from_the_persons_own_remote_is_told_as_theirs(self, armed, said):
+        """The room's page as a remote, a board's places: the same door as her tool, their hand."""
+        armed.play(20)
+        armed.her_turn()
+        armed.beat()
+        words, ok = watch.control(CHAT, 'seek', to='+60', wait=0, by='person')
+        assert ok
+        armed.beat(moved=60)
+        assert watch._watch[watch._key(CHAT)]['jump_by'] is None
+        armed.play(20)
+        text = _shown()['text']
+        assert 'Your person skipped' in text and 'You skipped' not in text
+
+    def test_a_skip_of_the_persons_long_after_hers_is_theirs(self, armed, said):
+        armed.play(10)
+        watch.control(CHAT, 'seek', to='+5', wait=0)                # a move too small to be a jump: nothing to tell
+        armed.clock['now'] += watch.HER_SEEK_S + 1
+        armed.beat(moved=0)
+        armed.beat(moved=60)
+        assert watch._watch[watch._key(CHAT)]['jump_by'] is None

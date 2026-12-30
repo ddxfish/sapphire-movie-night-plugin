@@ -312,14 +312,16 @@ def _head(w, now=None):
     t, d = w.get('t') or 0, w.get('dur') or 0
     head = f'{HEAD}{w["film"]["title"]}" · {eyes.clock(t)}{" of " + eyes.clock(d) if d else ""} · {_state_word(w, now)}'
     jump = w.get('jump')
+    hers = w.get('jump_by') == 'her'                    # she moved the film herself (control): not "your person"
+    who = 'You' if hers else 'Your person'
     if jump and jump[1] < 5 < jump[0]:
-        head += f'\n(Your person started the film again from the beginning; it was at {eyes.clock(jump[0])}.)'
+        head += f'\n({who} started the film again from the beginning; it was at {eyes.clock(jump[0])}.)'
     elif jump and abs(jump[1] - jump[0]) < 15:
-        head += (f'\n(Your person moved around in the film and is back near where it was. '
+        head += (f'\n({who} moved around in the film and {"are" if hers else "is"} back near where it was. '
                  f'What you are shown now is the film from {eyes.clock(jump[1])} on.)')
     elif jump:
         way = 'ahead' if jump[1] > jump[0] else 'back'
-        head += (f'\n(Your person skipped {way}, from {eyes.clock(jump[0])} to {eyes.clock(jump[1])}. '
+        head += (f'\n({who} skipped {way}, from {eyes.clock(jump[0])} to {eyes.clock(jump[1])}. '
                  f'What you are shown now is the film from {eyes.clock(jump[1])} on.)')
     return head
 
@@ -353,6 +355,162 @@ def _scene(w, got, cfg, chat=None):
     said = dialogue(cues, state, w.get('t') or 0, w.get('mark', -1.0), w.get('floor', -1.0),
                     TEXT_CAP - len(head) - len(pic) - 120)
     return (head + pic + '\n' + said)[:TEXT_CAP]
+
+
+# ── her hand on the player ───────────────────────────────────────────────────
+# The player is the board (a browser tab): the server only hears where the film
+# is. So what she asks (tools/movie_tools.py) is put down for the board, said
+# to it at once over the app's event bus, and handed to it again on its next
+# beat in case that word was missed. The board does it and says so on a beat
+# (`did`). A thing asked is one the board has never done twice: each has a
+# number, and the board keeps the highest it did.
+
+DO_KEEP_S = 15              # a thing asked and not done by then is no longer asked
+DO_WAIT_S = 4.0             # how long she waits to hear that the player did it
+HER_SEEK_S = 20             # a jump this soon after she asked for one is hers, not her person's
+ACTIONS = ('status', 'play', 'pause', 'seek', 'volume')
+
+
+def _did(w, did, now):
+    """Under _lock. The board says it did everything up to number `did`."""
+    try:
+        did = int(did or 0)
+    except (TypeError, ValueError):
+        did = 0
+    keep = []
+    for c in w.get('do') or []:
+        if did and c['n'] <= did:
+            c['done'] = True
+        if now - c['at'] < DO_KEEP_S:
+            keep.append(c)
+    if 'do' in w:
+        w['do'] = keep
+
+
+def _place(to, t, dur):
+    """Where `to` is in the film, in seconds, or None: '+30' and '-90' from
+    where it is, '1:02:30' or '12:52' on the film's own clock, '754' seconds."""
+    text = str(to if to is not None else '').strip().lower().replace(' ', '')
+    if not text:
+        return None
+    rel = text[0] in '+-'
+    body = text[1:] if rel else text
+    try:
+        if ':' in body:
+            secs = 0.0
+            parts = body.split(':')
+            if not 2 <= len(parts) <= 3:
+                return None
+            for part in parts:
+                secs = secs * 60 + float(part)
+        else:
+            secs = float(body[:-1] if body.endswith('s') else body)
+    except ValueError:
+        return None
+    if secs != secs or secs < 0 or secs > 86400:
+        return None
+    there = t + (secs if text[0] == '+' else -secs) if rel else secs
+    top = max(0.0, dur - 5) if dur else there
+    return max(0.0, min(there, top))
+
+
+_hands = {}                 # session key -> a player on THIS machine (cast.py: the film on a board's glass)
+
+
+def hand(chat, fn, was=None):
+    """A player that is not a browser page registers how it is told at once
+    (`fn(cmd)`); None unregisters, with `was` only when that one is still it."""
+    k = _key(chat)
+    with _lock:
+        if fn is None:
+            if was is None or _hands.get(k) == was:
+                _hands.pop(k, None)
+        else:
+            _hands[k] = fn
+
+
+def take(chat, board):
+    """The film of this session is `board`'s from now (the film was put on a
+    board's glass, or taken back off it): its beats are the ones listened to,
+    at once, and where IT says the film is is no skip of the person's. None =
+    nobody's: the next board to beat has it."""
+    with _lock:
+        w = _watch.get(_key(chat))
+        if w:
+            w['board'], w['wall'] = board, None
+
+
+def _publish(chat, board, cmd):
+    with _lock:
+        fn = _hands.get(_key(chat))
+    if fn is not None and str(board or '').startswith('glass:'):
+        try:
+            fn(dict(cmd))
+        except Exception as e:
+            logger.info(f"[MOVIE] {_label(chat)}: the player on the board was not told at once ({e}); its next beat will tell it")
+        return
+    try:
+        from core.event_bus import publish
+        publish('movie_night_do', {'chat': chat, 'board': board, 'do': [cmd]}, ephemeral=True)
+    except Exception as e:
+        logger.info(f"[MOVIE] {_label(chat)}: the player was not told at once ({e}); its next beat will tell it")
+
+
+def control(chat, action, to=None, level=None, wait=DO_WAIT_S, sleep=time.sleep, by='her'):
+    """She works the player: (words for her, ok). 'status' only looks. `by`: 'her' (her tool), or
+    'person' for their own hand on a remote (the room's page, a board's places): a skip of theirs
+    is told to her as theirs."""
+    action = str(action or '').strip().lower()
+    if action not in ACTIONS:
+        return f'There is no "{action}" on the player. It takes: {", ".join(ACTIONS)}.', False
+    now, k = _now(), _key(chat)
+    with _lock:
+        w = _watch.get(k)
+        if not (w and w['vid'] and w['film'] and now - w['seen'] < BEAT_STALE_S):
+            return 'No film is on the screen right now, so there is nothing to work. Your person picks one from the shelf.', False
+        title, t, dur, paused, ended, board = w['film']['title'], w['t'], w['dur'], w['paused'], w['ended'], w.get('board')
+        where = f'"{title}" is at {eyes.clock(t)}{" of " + eyes.clock(dur) if dur else ""}, {_state_word(w)}'
+        if action == 'status':
+            return where + '.', True
+        # (play and pause are always handed to the player, which knows whether there is anything to do: what a
+        # board last SAID is up to a beat old, and a browser says "paused" to hold her clock while its person
+        # talks with the film still running, so "pause it" was answered "it is already paused" and not done)
+        cmd = {'action': action}
+        if action == 'seek':
+            there = _place(to, t, dur)
+            if there is None:
+                return ('Say where to go with `to`: "+30" or "-90" (seconds from where it is), '
+                        '"1:02:30" or "12:52" (the film\'s own clock).'), False
+            cmd['t'] = round(there, 1)
+        if action == 'volume':
+            try:
+                cmd['level'] = max(0, min(100, int(round(float(level)))))
+            except (TypeError, ValueError, OverflowError):
+                return 'Say how loud with `level`, 0 to 100.', False
+        w['don'] = cmd['n'] = max(int(w.get('don') or 0) + 1, int(time.time() * 1000))   # rising, over a restart of the app too
+        cmd['at'] = now
+        w.setdefault('do', []).append(cmd)
+        if action == 'seek' and by == 'her':
+            w['her_seek'] = now
+    said = {key: cmd[key] for key in ('n', 'action', 't', 'level') if key in cmd}
+    _publish(chat, board, said)
+    end = time.monotonic() + max(0.0, wait)
+    while not cmd.get('done') and time.monotonic() < end:
+        sleep(0.1)
+    did = {'play': 'Playing', 'pause': 'Paused',
+           'seek': f'Moved to {eyes.clock(cmd.get("t", 0))}', 'volume': f'Volume set to {cmd.get("level")}'}[action]
+    if not cmd.get('done'):
+        return (f'Asked the player ({did.lower()}), and it has not answered yet. It may take a few seconds, '
+                f'or its page may be closed. It was: {where}.'), True
+    with _lock:
+        w2 = _watch.get(k) or w
+        now_at = f'{eyes.clock(w2["t"])}{" of " + eyes.clock(w2["dur"]) if w2["dur"] else ""}'
+    if action == 'pause':
+        return (f'{did} at {now_at}. While it is paused you are shown nothing new and your own lines stop: '
+                f'play it again when your person is ready.'), True
+    if action == 'seek':
+        return f'{did} (it was at {eyes.clock(t)}). You are shown the film from there in a moment.', True
+    return f'{did}. The film is at {now_at}.', True
 
 
 def _fresh(vid=None):
@@ -419,6 +577,7 @@ def beat(chat, body):
             w['mark'] = marks.get(vid, -1.0)
             if was:
                 w['board'], w['ns'] = was.get('board'), dict(was.get('ns') or {})
+                w['don'] = was.get('don')               # the count of things asked of the player goes on: its board keeps the highest it did
         w['seen'] = now
         if vid and board:
             if w.get('board') and board != w['board']:
@@ -433,6 +592,7 @@ def beat(chat, body):
             ns[board] = n
         if body.get('own'):
             w['wall'] = None                            # the board moved the place itself (its player was rebuilt): no skip
+        _did(w, body.get('did'), now)
     if not vid:
         return {'ok': True}
     if w['film'] is None:
@@ -467,6 +627,8 @@ def beat(chat, body):
                 # not comment on a scene three seconds after it was landed in. And she is told.
                 w['jump'] = ((w['jump'][0] if w.get('jump') else w['t']), t)   # two skips before she is told: one move
                 w['jumps'] = w.get('jumps', 0) + 1
+                w['jump_by'] = 'her' if now - (w.get('her_seek') or -99.0) < HER_SEEK_S else None
+                w['her_seek'] = None
                 w['floor'] = t
                 w['mark'] = min(w['mark'], t) if w['mark'] >= 0 else w['mark']
                 w['played'], w['gap'] = 0.0, _gap_min(cfg_now)
@@ -480,6 +642,10 @@ def beat(chat, body):
         # a little ahead of the film, a stretch at a time, off this beat
         ears.follow(w['film'], t, dur, gate=_gate(chat), floor=w.get('floor', -1.0))
     out = {'ok': True, 'subs': subs, 'next_in': None}
+    with _lock:
+        waiting = [dict(c) for c in w.get('do') or [] if not c.get('done')]
+    if waiting:
+        out['do'] = waiting                             # asked of the player and not yet done (the bus word was missed)
     if subs in ('none', 'pictures'):
         out['deaf'] = cannot_listen(chat)               # why her ears are no help either: the board says it
     if st.get('armed') and not here:
@@ -548,7 +714,7 @@ def _settle(w, st, cfg):
                 # wiped here, and her next showing was every line of the ten minutes skipped over).
                 w['mark'] = min(sent['hi'], w['floor']) if w['floor'] >= 0 else sent['hi']
             if sent.get('jump') is not None and sent.get('jump') == w.get('jump'):
-                w['jump'] = None                         # she has been told of the skip: once
+                w['jump'] = w['jump_by'] = None          # she has been told of the skip: once
             moved = sent.get('jumps', 0) != w.get('jumps', 0)
             # after a move she has not been shown yet: the shortest gap, as the move itself set it
             w['sent'], w['played'], w['gap'], w['fails'] = None, 0.0, (_gap_min(cfg) if moved else _gap(cfg)), 0

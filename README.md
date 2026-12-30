@@ -234,6 +234,16 @@ Turning subtitles off in the player's own menu hides them from you only.
   switch. It starts off in a browser that has never turned it on, and then
   her lines only show as words. The film ducks under her voice (the gear:
   30% to start).
+- **Her hand on the player.** Tick **include movie tools** under the session's
+  toolset (the room's sidebar) and she gets one tool, `movie_control`: play,
+  pause, skip to a place ("+30", "-90", "1:02:30"), volume, and where the film
+  is. Ask her ("pause it", "go back a minute") and she does it; a word over
+  the film says so ("She paused the film."). The tool is not on the Toolsets
+  page: it means nothing outside a film, and the tick is its one way in, for
+  that session. A skip she makes is told to her as her own. While the film is
+  paused she is shown nothing and says nothing of her own, so it stays paused
+  until one of you presses play. Needs a Game Room that knows the tick
+  (Sapphire 2.18.4); on an older one the tick is simply not there.
 - **A turn that failed** is said over the film, and the stretch she missed is
   shown to her again: after 30 seconds of film, then less and less often
   while it keeps failing. After three in a row the board says what usually
@@ -255,6 +265,80 @@ Turning subtitles off in the player's own menu hides them from you only.
   and when you leave; the shelf offers to continue. When the credits roll she
   gets the word, and when the session ends she writes it up.
 
+## On a board's screen
+
+A satellite whose screen takes her voice and face as one stream (the AI
+speaker board, the pendant) can show the film itself, with its sound: the
+server reads the film, and sends the board a second of sound at a time with
+the frames that fall in it, about ten a second at the board's own size
+(320x240 on the speaker board, roughly 0.5 to 0.8 Mbit/s over its WiFi). She
+watches along exactly as she does with a film in the browser, and
+`movie_control` works the board's film.
+
+**📺 on the film** puts it on a board (the button shows when a board that can
+take it is online; with several, you pick one). The page then becomes the
+remote: Pause/Play, 30 seconds back and ahead (Space and the arrow keys too),
+and **Back to this screen**, which brings the film back here at the board's
+place. Leaving the room leaves the film on the board, and the room opens as
+its remote again; the shelf button (⏏) takes it off the board. Her own lines
+only come while the room is open somewhere: her clock is the room's.
+
+**Her own lines** come out of the board, laid over the film's sound, with the
+film turned down under her (the gear's "Film volume while she speaks"). They
+arrive two or three seconds after they are made: the board holds that much of
+the film ahead.
+
+**The board's own buttons** (board firmware 1.1.0, Sapphire 2.18.4). The film
+is all you see until you tap the picture once. The tap shows what the seven
+places of the glass do; a tap on one does it:
+
+```
+┌────────┬──────────────────┬────────┐
+│  +30   │      Leave       │ Vol +  │
+│        ├──────────────────┤        │
+├────────┤       Talk       ├────────┤
+│  -30   ├──────────────────┤ Vol -  │
+│        │   Pause / Play   │        │
+└────────┴──────────────────┴────────┘
+```
+
+The words go after four seconds, and stay while the film is paused. Volume is
+the board's own speaker. **Leave** takes the film off the board: its own page
+comes back, and the film waits in the session where it was. When the film
+ends the board's own page comes back too, and the board stays the film's for
+three more minutes (her last words, your "what did you think?"); then what is
+said at it lands where it always did.
+
+**Talking to her there.** Tap **Talk**. The film pauses, "listening..." shows
+across its foot, and the board's own microphone listens until you stop
+talking. What you said goes to her in the film's session, with the frames of
+the last stretch (a glance: nothing of it is kept in the chat) and the film's
+lines. The film waits only for your question: it goes on as her turn begins,
+and her answer comes over the film's sound like her own lines do. Say "pause
+it" and she pauses it with her tool (tick **include movie tools**), and it
+stays paused; paused, the board says her answer by itself. A tap and no
+words: the film goes on after a few seconds. The board's wake word and its
+own button work over a film too: the film's sound stops for your question and
+the film goes on when her turn begins. Stopping HER (her stop, "stop" said in
+a room) drops what was left of her line and leaves the film playing. While the film is on a board, anything
+said at that board lands in the film's session, whatever chat the board is
+set to, and her face leaves that board alone (a board lent to an app).
+
+The routes behind it: `cast` (`POST` with `session`, `device`, `id`, `t`;
+`DELETE` with `session`; `GET` lists the boards and what is on one) and
+`cast/do` (`action`, `to`, `level`: the remote). Known, and not solved:
+
+- A Sapphire before 2.18.4 cannot lend a board to a film: no 📺 there.
+- A board on firmware before 1.1.0 has no buttons: a tap on the middle of the
+  picture talks, its light shows her as talking for the whole film, its wake
+  word reads the film's sound as her speaking, and a film's last picture
+  stays on it until you swipe it away.
+- With the room closed in every browser the film plays on, and she says
+  nothing of her own. Where the film was is saved by the room's page too: with
+  no page open, **Leave** does not move the film's saved place.
+- A private session is never shown on a board: the picture and the sound
+  cross the house's WiFi without encryption.
+
 ## In Docker
 
 The picker walks the folders of the machine Sapphire runs on, which in Docker
@@ -274,7 +358,9 @@ eyes.py                          inside a file (PyAV): what it is, the frame she
 ears.py                          a film with no subtitles: its sound through speech-to-text, kept as cues
 copies.py                        the copies a browser can play: one job, the cache, the cap
 convert.py                       makes one copy (a program of its own, PyAV, HLS; opens a film on a device by itself)
-watch.py                         her part: the beat, her clock, what she is shown, a person's turn
+watch.py                         her part: the beat, her clock, what she is shown, a person's turn, what she asks of the player
+cast.py                          the film on a board's glass with its sound: the server as the player, her voice mixed in, tap to talk
+tools/movie_tools.py             `movie_control`, her one tool (hidden; the session's tick brings it)
 routes/files.py                  the board's doors
 hooks/ghost.py                   the film's name and lines on a turn you send
 app/movie-night.js               the board: shelf, picker, player, beat, duck, talk
