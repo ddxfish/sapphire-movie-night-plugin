@@ -48,7 +48,7 @@ def test_outside_a_movie_night_session_it_says_so(tool, monkeypatch, chat):
     monkeypatch.setattr(watch, 'control', lambda *a, **k: pytest.fail('the player was reached'))
     tool.here['chat'] = chat
     words, ok = tool.execute('movie_control', {'action': 'pause'}, None)
-    assert not ok and 'Movie Night session only' in words
+    assert not ok and 'only while a film is on in Movie Night' in words
 
 
 def test_a_broken_player_is_an_answer_not_a_crash(tool, monkeypatch):

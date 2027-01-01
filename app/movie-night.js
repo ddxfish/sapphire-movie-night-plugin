@@ -6,10 +6,11 @@
 //
 // Her part is the SERVER's (watch.py). The board only says where the film is:
 // a beat every few seconds while a film is on the stage. From those the
-// server counts the film she has watched, shows her a sheet of frames and the
-// dialogue since her last line when her clock runs out, and gives every
-// message the person types the film's name and place. No beat, no turn:
-// nothing here holds her clock back, because nothing runs it but the film.
+// server holds her clock (the room's own timer: the sidebar's Cadence, and
+// its pill says when her next line comes) while nothing plays, shows her a
+// sheet of frames and the dialogue since her last line when it runs out, and
+// gives every message the person types the film's name and place. A beat
+// that says "paused" is "nothing is going by": her line waits for it.
 //
 // The film ducks under her voice (the gear: duck). Hold T or the mic button
 // and speak: your words go to her with the server's frames of the last stretch.
@@ -18,12 +19,12 @@ import { on as busOn } from '/static/core/event-bus.js';
 import { getSttEnabled, getSttReady, getIsProc } from '/static/core/state.js';
 import { hasPendingUploadImages, getPendingUploadImages, removePendingUploadImage } from '/static/ui-images.js';
 import { updateImagePreviewArea } from '/static/handlers/send-handlers.js';
-
-console.log('[MOVIE] board 0.9.0');
+import { showToast } from '/static/shared/toast.js';
 const GAME = 'movie-night';
 const API = '/api/plugin/game-movie-night/';
 const LS_TAB = 'movie:tab', LS_SORT = 'movie:sort', LS_CANT = 'movie:cant:';
 const BEAT_MS = 5000;           // how often the server hears where the film is
+const SHELF_MS = 30000;         // ...and that the shelf is open: her clock stays held there (the room's pill says "waiting")
 const CHECKPOINT_S = 15;        // how often "where you are" is saved while playing
 const BOARD = Math.random().toString(36).slice(2, 12);      // this page's board: the server listens to one board per film
 let beatN = Date.now();         // this board's beats, counted: the server drops one it handles after a later one
@@ -40,7 +41,7 @@ const CSS = `
 .mn-shelf h2 { margin:0 0 10px; }
 .mn-continue { padding:10px 14px; border:1px solid var(--accent,#5ab0ff); border-radius:8px; cursor:pointer; margin-bottom:12px; }
 .mn-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-.mn-tabs { display:flex; gap:4px; }
+.mn-tabs { display:flex; gap:4px; flex-wrap:wrap; }
 .mn-tab { border:1px solid var(--border,#2a3040); background:transparent; color:inherit; border-radius:14px; padding:4px 12px; cursor:pointer; }
 .mn-tab.on { border-color:var(--accent,#5ab0ff); box-shadow:0 0 0 1px var(--accent,#5ab0ff); }
 .mn-bar input { flex:1 1 160px; min-width:120px; padding:6px 10px; border-radius:8px; border:1px solid var(--border,#2a3040); background:transparent; color:inherit; }
@@ -48,6 +49,8 @@ const CSS = `
 .mn-list { flex:1 1 auto; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
 .mn-row { display:grid; grid-template-columns:1fr auto; grid-template-areas:"title meta" "sub meta"; gap:0 10px; padding:8px 12px; border:1px solid var(--border,#2a3040); border-radius:8px; cursor:pointer; }
 .mn-row:hover { border-color:var(--accent,#5ab0ff); }
+.mn-showhead { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:2px 0 6px; }
+.mn-season { margin-top:8px; padding:2px 4px; font-size:0.85em; letter-spacing:0.06em; text-transform:uppercase; color:var(--text-secondary,#8a8fa3); }
 .mn-title { grid-area:title; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mn-sub { grid-area:sub; color:var(--text-secondary,#8a8fa3); font-size:0.85em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:1em; }
 .mn-meta { grid-area:meta; align-self:center; color:var(--text-secondary,#8a8fa3); font-size:0.85em; white-space:nowrap; display:flex; gap:8px; align-items:center; }
@@ -58,9 +61,10 @@ const CSS = `
 .mn-view p { margin:6px 0 0 16px; max-width:70ch; }
 .mn-view p.tip { color:var(--warning,#f0a050); }
 .mn-srcs { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
-.mn-src { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--border,#2a3040); border-radius:8px; padding:3px 6px 3px 10px; font-size:0.85em; }
+.mn-src { display:inline-flex; flex:0 1 auto; min-width:0; max-width:100%; white-space:nowrap; gap:6px; align-items:center; border:1px solid var(--border,#2a3040); border-radius:8px; padding:3px 6px 3px 10px; font-size:0.85em; }
 .mn-src.bad { border-color:var(--warning,#f0a050); color:var(--warning,#f0a050); }
 .mn-src button { border:0; background:transparent; color:inherit; cursor:pointer; opacity:0.6; padding:0 4px; }
+.mn-cat { flex:none; width:auto; border:1px solid var(--border,#2a3040); background-color:var(--bg-secondary,#161b26); color:inherit; border-radius:6px; padding:1px 22px 1px 6px; font:inherit; font-size:0.92em; cursor:pointer; }
 .mn-src button:hover { opacity:1; }
 .mn-add { border:1px dashed var(--accent,#5ab0ff); background:transparent; color:inherit; border-radius:8px; padding:4px 12px; cursor:pointer; }
 .mn-pick { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; border:1px solid var(--accent,#5ab0ff); border-radius:10px; padding:12px; }
@@ -76,11 +80,11 @@ const CSS = `
 .mn-msg.bad { color:var(--warning,#f0a050); }
 .mn-stage { position:relative; flex:1 1 auto; min-height:240px; background:#000; border-radius:10px; overflow:hidden; outline:none; }
 .mn-stage video { position:absolute; inset:0; width:100%; height:100%; display:block; background:#000; }
-.mn-tools { position:absolute; top:8px; right:8px; display:flex; gap:6px; opacity:0.25; transition:opacity 0.2s; z-index:2; }
+.mn-tools { position:absolute; top:8px; right:8px; max-width:calc(100% - 16px); display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; opacity:0.25; transition:opacity 0.2s; z-index:2; }
 .mn-stage:hover .mn-tools, .mn-stage:focus-within .mn-tools, .mn-tools.warn { opacity:0.9; }
 .mn-tools button { border:1px solid rgba(255,255,255,0.3); background:rgba(0,0,0,0.6); color:#fff; border-radius:6px; padding:4px 9px; cursor:pointer; user-select:none; }
 .mn-tools button.on { background:rgba(200,40,40,0.85); }
-.mn-cc { position:absolute; top:44px; right:8px; z-index:5; display:none; max-width:340px; background:rgba(0,0,0,0.88); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:8px; padding:10px 12px; font-size:0.9em; }
+.mn-cc { position:absolute; top:44px; right:8px; z-index:5; display:none; max-width:min(340px, calc(100% - 16px)); background:rgba(0,0,0,0.88); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:8px; padding:10px 12px; font-size:0.9em; }
 .mn-cc.on { display:block; }
 .mn-cc p { margin:0 0 8px; }
 .mn-cc button { border:1px solid rgba(255,255,255,0.4); background:transparent; color:#fff; border-radius:6px; padding:3px 9px; cursor:pointer; margin-right:6px; }
@@ -111,6 +115,18 @@ const CSS = `
    the scrub bar. Not a button here either (a click opened the chat rail, which a
    fullscreen film cannot show, and that silenced every later line). */
 .gr-stagecol:has(.mn-stage) .gr-caption { top:14px; bottom:auto; pointer-events:none; }
+/* The chat beside a playing film is the lines only, over the picture: no panel behind them, and what is not
+   a line is not there for the mouse (Krem, 2026-12-30: the panel sat on the film's volume). It keeps clear
+   of the buttons at the top and the film's own bar at the bottom. On the shelf it is the room's panel. */
+.gr-mode-fullscreen:has(.mn-stage) .gr-rail-slot { background:transparent; border-color:transparent; box-shadow:none; pointer-events:none; top:46px; bottom:64px; }
+.gr-mode-fullscreen:has(.mn-stage) #chatbg { background:transparent !important; }
+.gr-mode-fullscreen:has(.mn-stage) #chatbg-overlay { background:transparent; scrollbar-width:none; }
+.gr-mode-fullscreen:has(.mn-stage) #motion-layer { display:none; }
+.gr-mode-fullscreen:has(.mn-stage) #chat-container { padding:6px 10px 6px 18px; }
+.gr-mode-fullscreen:has(.mn-stage) .message-content,
+.gr-mode-fullscreen:has(.mn-stage) .message .toolbar,
+.gr-mode-fullscreen:has(.mn-stage) .msg-avatar { pointer-events:auto; }
+.gr-mode-fullscreen:has(.mn-stage) .message-content { box-shadow:0 2px 10px rgba(0,0,0,0.5); }
 `;
 
 let G = null;          // the mounted board
@@ -128,10 +144,12 @@ export const game = {
               settings: {}, watching: null, msg: '', bad: false, picker: null,
               toolsChecked: false, quiet: 0, unsubs: [busOn('voice_turn_end', herTurnEnds), busOn('movie_night_do', (d) => doThese(d?.do, d?.chat, d?.board))] };
         const me = G;
+        G.shelfT = setInterval(() => { if (G === me && !P) sendBeat(null); }, SHELF_MS);
         let st = ctx.state();
         try {
             // a fresh session: the room has no state for it yet, the reply IS the state
-            if (!st || !st.round) st = await ctx.api(`play/${GAME}/new-session`, 'POST', { session: ctx.session() });
+            // (beside a plain chat the host brings the state: a new session writes a "sit down" pair into the chat)
+            if ((!st || !st.round) && !ctx.beside) st = await ctx.api(`play/${GAME}/new-session`, 'POST', { session: ctx.session() });
         } catch (e) { /* the shelf still works; the room shows its own error */ }
         if (G !== me) return;
         G.watching = st?.watching || null;
@@ -157,6 +175,7 @@ function shut() {
     if (!G) return;
     for (const off of G.unsubs || []) { try { off(); } catch (_) { /* already off */ } }
     clearTimeout(G.again);
+    clearInterval(G.shelfT);
     G = null;
 }
 
@@ -240,8 +259,8 @@ async function refresh() {
     try {
         const lib = await call('library');
         if (!G) return;
-        G.files = lib.files || []; G.sources = lib.sources || [];
-        if (G.tab !== 'all' && !G.sources.some(s => s.id === G.tab)) G.tab = 'all';
+        G.files = lib.files || []; G.sources = lib.sources || []; G.cats = lib.categories || [];
+        if (G.tab !== 'all' && !G.sources.some(s => s.category === G.tab)) G.tab = 'all';   // (a tab kept from before: a source's id)
         // a NAS whose first walk is still going: asked again until its films are in
         clearTimeout(G.again);
         if (G.sources.some(s => s.state === 'reading')) {
@@ -251,13 +270,25 @@ async function refresh() {
     } catch (e) { if (G) { G.files = []; say(e.message, true); } }
 }
 
+// What a source holds is its category (Movies, TV, Sports...): the tabs are the categories in use, in
+// the shelf's own order, and a folder's name is only its name. One of them is said with the right word.
+const NOUN = { movies: 'film', tv: 'episode' };
+const counted = (n, cat) => `${n} ${NOUN[cat] || 'video'}${n === 1 ? '' : 's'}`;
+const catsInUse = () => (G.cats || []).filter(c => G.sources.some(s => s.category === c.id));
+
 function filtered() {
     const q = G.q.trim().toLowerCase();
-    let list = G.files.filter(f => (G.tab === 'all' || f.source === G.tab)
+    const cat = Object.fromEntries(G.sources.map(s => [s.id, s.category]));
+    let list = G.files.filter(f => (G.tab === 'all' || cat[f.source] === G.tab)
         && (!q || f.title.toLowerCase().includes(q) || f.name.toLowerCase().includes(q) || (f.folder || '').toLowerCase().includes(q)));
     if (G.sort === 'new') list = [...list].sort((a, b) => b.mtime - a.mtime);
     else if (G.sort === 'size') list = [...list].sort((a, b) => b.size - a.size);
-    else list = [...list].sort((a, b) => a.title.localeCompare(b.title) || a.name.localeCompare(b.name));
+    else {
+        // A to Z: an episode stands under its show's name (one with no number in its name is called by its own
+        // title, and put the whole show under B for "Blooper Reel")
+        const az = (f) => isEp(f) ? showName(f) + ' ' + f.title : f.title;
+        list = [...list].sort((a, b) => az(a).localeCompare(az(b)) || a.name.localeCompare(b.name));
+    }
     return list;
 }
 
@@ -268,41 +299,105 @@ function sourcesHtml() {
     return G.sources.map(s => {
         const bad = SRC_WORDS[s.state];
         const where = s.kind === 'device' ? `${s.device}: ${s.path || 'its top'}${s.why ? ' · ' + s.why : ''}` : s.path;
-        return `<span class="mn-src${bad && s.state !== 'reading' ? ' bad' : ''}" title="${esc(where)}">${s.kind === 'device' ? '🗄️ ' : ''}${esc(s.label)} · ${esc(bad || `${s.files} film${s.files === 1 ? '' : 's'}`)}<button type="button" data-rm="${esc(s.id)}" title="Take this source off the shelf (its films are not touched)">✕</button></span>`;
+        const cats = `<select class="mn-cat" data-cat="${esc(s.id)}" title="What this folder holds: its tab on the shelf">${(G.cats || []).map(c => `<option value="${esc(c.id)}"${c.id === s.category ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
+        return `<span class="mn-src${bad && s.state !== 'reading' ? ' bad' : ''}" title="${esc(where)}">${s.kind === 'device' ? '🗄️ ' : ''}${esc(s.label)} · ${esc(bad || counted(s.files, s.category))}${cats}<button type="button" data-rm="${esc(s.id)}" title="Take this source off the shelf (its films are not touched)">✕</button></span>`;
     }).join('') + '<button type="button" class="mn-add" id="mn-add" title="Add a folder of films on the Sapphire machine">+ Folder</button>'
         + '<button type="button" class="mn-add" id="mn-nas" title="Add a folder of films on a NAS or another computer (a network share)">+ NAS</button>';
 }
 
+// ── TV: a show is ONE row on the shelf, and opens to its episodes by season ──
+// An episode is a file of a TV source whose name or folders say where it sits in a show (the server's `ep`:
+// show, season, episode, title). The same show in two TV folders is one show. A search lists episodes singly.
+const srcOf = (id) => G.sources.find(s => s.id === id);
+const isEp = (f) => !!f.ep && srcOf(f.source)?.category === 'tv';
+const showName = (f) => f.ep.show || srcOf(f.source)?.label || 'Show';
+const showKey = (f) => f.ep.show ? 'n:' + f.ep.show.toLowerCase().replace(/[^a-z0-9]+/g, '') : 's:' + f.source;
+const epMark = (f) => f.ep.episode == null ? '' : `S${String(f.ep.season).padStart(2, '0')}E${String(f.ep.episode).padStart(2, '0')}`;
+// in the order they are watched: seasons, then the numbered episodes, then what has no number by name; specials last
+const epOrder = (a, b) => ((a.ep.season === 0) - (b.ep.season === 0)) || (a.ep.season - b.ep.season)
+    || ((a.ep.episode == null) - (b.ep.episode == null)) || ((a.ep.episode || 0) - (b.ep.episode || 0)) || a.name.localeCompare(b.name);
+const episodesOf = (key) => G.files.filter(f => isEp(f) && showKey(f) === key).sort(epOrder);
+
+// The episode after this one in its show, or null: for the shelf's "Next" once one has been watched to its end.
+function nextEpisode(id) {
+    const f = G.files.find(x => x.id === id);
+    if (!f || !isEp(f)) return null;
+    // (a show's specials are not what comes after its last episode: they are offered only from one of themselves)
+    const all = episodesOf(showKey(f)).filter(x => (x.ep.season === 0) === (f.ep.season === 0));
+    return all[all.findIndex(x => x.id === id) + 1] || null;
+}
+
+function filmRow(f, title, sub) {
+    const esc = G.ctx.esc;
+    return `
+        <div class="mn-row" data-id="${esc(f.id)}" title="${esc(f.name)}">
+          <span class="mn-title">${esc(title ?? f.title)}</span>
+          <span class="mn-sub">${esc(sub ?? (f.folder || ''))}</span>
+          <span class="mn-meta"><span>${esc(gb(f.size))}</span></span>
+        </div>`;
+}
+
+function showHtml(key) {
+    const esc = G.ctx.esc, eps = episodesOf(key);
+    if (!eps.length) { G.show = null; return null; }
+    const at = G.watching?.id;
+    let season = null, out = `<div class="mn-showhead"><button type="button" class="mn-add" id="mn-show-back">← back</button><b>📺 ${esc(showName(eps[0]))}</b><span class="mn-note" style="margin:0">${eps.length} episode${eps.length === 1 ? '' : 's'}</span></div>`;
+    for (const f of eps) {
+        if (f.ep.season !== season) {
+            season = f.ep.season;
+            out += `<div class="mn-season">${season === 0 ? 'Specials' : 'Season ' + season}</div>`;
+        }
+        const here = f.id === at ? (G.watching.done ? ' · watched' : ` · you are at ${clock(G.watching.t)}`) : '';
+        out += filmRow(f, f.ep.episode == null ? f.ep.title : `${f.ep.episode}. ${f.ep.title || epMark(f)}`, epMark(f) + here);
+    }
+    return out;
+}
+
 function rowsHtml(list) {
     const esc = G.ctx.esc;
-    return list.map(f => `
-        <div class="mn-row" data-id="${esc(f.id)}" title="${esc(f.name)}">
-          <span class="mn-title">${esc(f.title)}</span>
-          <span class="mn-sub">${esc(f.folder || '')}</span>
-          <span class="mn-meta"><span>${esc(gb(f.size))}</span></span>
-        </div>`).join('');
+    if (G.show && !G.q.trim()) { const one = showHtml(G.show); if (one !== null) return one; }
+    if (G.q.trim()) return list.map(f => filmRow(f)).join('');
+    const shows = new Map();
+    let out = '';
+    for (const f of list) {
+        if (!isEp(f)) { out += filmRow(f); continue; }
+        const key = showKey(f);
+        if (shows.has(key)) continue;                  // the show's row stands where its first episode fell in this order
+        const eps = episodesOf(key), seasons = new Set(eps.map(e => e.ep.season).filter(n => n !== 0)).size;
+        shows.set(key, true);
+        out += `
+        <div class="mn-row mn-show" data-show="${esc(key)}">
+          <span class="mn-title">📺 ${esc(showName(f))}</span>
+          <span class="mn-sub">${seasons > 1 ? seasons + ' seasons · ' : ''}${eps.length} episode${eps.length === 1 ? '' : 's'}</span>
+          <span class="mn-meta"><span>${esc(gb(eps.reduce((n, e) => n + e.size, 0)))}</span></span>
+        </div>`;
+    }
+    return out;
 }
 
 function shelf() {
     if (!G || P) return;                             // a late answer (a source removed, the library) must not paint over a film
     const esc = G.ctx.esc;
+    const mine = G.el.contains(document.activeElement);      // beside a chat the person may be typing THERE: a repaint must not take the keys
     G.ctx.stageInfo('');
     if (G.picker) { pickerPaint(); return; }
     const w = G.watching;
+    const next = w?.id && w.done ? nextEpisode(w.id) : null;       // an episode watched to its end: the one after it
     const rows = rowsHtml(filtered());
-    const tabs = [['all', 'All'], ...G.sources.map(s => [s.id, s.label])];
+    const tabs = [['all', 'All'], ...catsInUse().map(c => [c.id, c.label])];
     G.el.innerHTML = `
       <div class="mn"><div class="mn-shelf">
         <h2>🎬 Movie Night</h2>
         ${w?.id && !w.done ? `<div class="mn-continue" id="mn-continue">▶ Continue <b>${esc(w.title || 'the film')}</b> at ${esc(clock(w.t))}</div>` : ''}
+        ${next ? `<div class="mn-continue" id="mn-next">▶ Next episode: <b>${esc(next.title)}</b></div>` : ''}
         <div class="mn-srcs">${sourcesHtml()}</div>
         <div class="mn-bar">
-          ${G.sources.length > 1 ? `<div class="mn-tabs">${tabs.map(([k, label]) => `<button type="button" class="mn-tab${G.tab === k ? ' on' : ''}" data-tab="${esc(k)}">${esc(label)}</button>`).join('')}</div>` : ''}
+          ${tabs.length > 2 ? `<div class="mn-tabs">${tabs.map(([k, label]) => `<button type="button" class="mn-tab${G.tab === k ? ' on' : ''}" data-tab="${esc(k)}">${esc(label)}</button>`).join('')}</div>` : ''}
           <input id="mn-q" type="search" placeholder="search" value="${esc(G.q)}" autocomplete="off">
           <select id="mn-sort">${[['name', 'A to Z'], ['new', 'newest'], ['size', 'largest']].map(([v, l]) => `<option value="${v}"${G.sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
         </div>
         <div class="mn-list">${rows || `<div class="mn-note">${!G.sources.length
-            ? 'No films yet. Press + Folder for a folder on the Sapphire machine, or + NAS for one on a network share.'
+            ? 'Nothing to watch yet. Press + Folder for a folder on the Sapphire machine, or + NAS for one on a network share: films, TV, sports, your own videos.'
             : (G.files.length ? 'Nothing here matches.' : 'No video files in those folders (five folders deep).')}</div>`}</div>
         <div class="mn-msg${G.bad ? ' bad' : ''}">${esc(G.msg)}</div>
         ${cantHtml()}
@@ -311,17 +406,19 @@ function shelf() {
       </div></div>`;
     const view = G.el.querySelector('#mn-view');
     view.ontoggle = () => { G.viewOpen = view.open; if (view.open) readView(); };
-    G.el.querySelectorAll('.mn-tab').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; store(LS_TAB, G.tab); shelf(); });
+    G.el.querySelectorAll('.mn-tab').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; G.show = null; store(LS_TAB, G.tab); shelf(); });
     const q = G.el.querySelector('#mn-q');
     q.oninput = () => { G.q = q.value; paintList(); };
     G.el.querySelector('#mn-sort').onchange = (e) => { G.sort = e.target.value; store(LS_SORT, G.sort); shelf(); };
     G.el.querySelector('#mn-continue')?.addEventListener('click', () => play(w.id));
+    G.el.querySelector('#mn-next')?.addEventListener('click', () => play(next.id));
     G.el.querySelector('#mn-add').onclick = () => pickerOpen('');
     G.el.querySelector('#mn-nas').onclick = () => nasOpen();
     G.el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => removeSource(b.dataset.rm));
+    G.el.querySelectorAll('[data-cat]').forEach(b => b.onchange = () => setCategory(b.dataset.cat, b.value));
     G.el.querySelectorAll('[data-forget]').forEach(b => b.onclick = () => { try { localStorage.removeItem(LS_CANT + b.dataset.forget); } catch (_) { /* private window */ } shelf(); });
     wireRows();
-    if (!q.matches(':focus') && G.q) q.focus();
+    if (!q.matches(':focus') && G.q && mine) q.focus();
 }
 
 // The picture codecs this browser was said (🔁) not to show: every film of one
@@ -343,7 +440,10 @@ function paintList() {
 }
 
 function wireRows() {
-    G.el.querySelectorAll('.mn-row').forEach(row => { row.onclick = () => play(row.dataset.id); });
+    G.el.querySelectorAll('.mn-row[data-id]').forEach(row => { row.onclick = () => play(row.dataset.id); });
+    G.el.querySelectorAll('.mn-row[data-show]').forEach(row => { row.onclick = () => { G.show = row.dataset.show; paintList(); G.el.querySelector('.mn-list')?.scrollTo(0, 0); }; });
+    const back = G.el.querySelector('#mn-show-back');
+    if (back) back.onclick = () => { G.show = null; paintList(); };
 }
 
 // ── adding films: a folder picked by walking to it, on the Sapphire machine
@@ -369,7 +469,7 @@ async function pickerOpen(path, device) {
     try {
         const d = await call('browse?path=' + encodeURIComponent(path || '') + (device ? '&device=' + encodeURIComponent(device) : ''));
         if (G !== me) return;
-        G.picker = { ...d, several: G.picker?.several || !!G.picker?.choose, err: '' };
+        G.picker = { ...d, several: G.picker?.several || !!G.picker?.choose, err: '', said: G.picker?.said || '' };
     } catch (e) {
         if (G !== me) return;
         if (!G.picker) { say(e.message, true); return; }
@@ -414,6 +514,7 @@ function pickerPaint() {
           </div>
           <div class="mn-msg bad">${esc(k.err || '')}</div>
           <div class="mn-pick-bar">
+            <label class="mn-note" style="margin:0">It holds <select id="mn-pick-cat" class="mn-cat">${(G.cats || []).map(c => `<option value="${esc(c.id)}"${c.id === (k.said || k.category || 'movies') ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
             <button type="button" class="go" id="mn-pick-add"${k.addable ? '' : ' disabled'}>Add this folder</button>
             <button type="button" id="mn-pick-cancel">Cancel</button>
             <span class="mn-note" style="margin:0">${esc(here)}${k.path ? ' · films in its sub-folders count too' : ''}</span>
@@ -424,16 +525,27 @@ function pickerPaint() {
         if (d.dataset.back) { G.picker = null; nasOpen(); } else pickerOpen(d.dataset.path, dev);
     });
     G.el.querySelector('#mn-pick-cancel').onclick = cancel;
+    const cat = G.el.querySelector('#mn-pick-cat');
+    cat.onchange = () => { k.said = cat.value; };          // said by the person: kept while they walk on through folders
     G.el.querySelector('#mn-pick-add').onclick = async () => {
         const me = G;
         try {
-            await send('POST', 'sources', dev ? { device: dev, path: k.path } : { path: k.path });
+            await send('POST', 'sources', dev ? { device: dev, path: k.path, category: cat.value } : { path: k.path, category: cat.value });
             if (G !== me) return;
             G.picker = null;
             await refresh();
             if (G === me) { say(''); shelf(); }
         } catch (e) { if (G === me && G.picker) { G.picker.err = e.message; shelf(); } }
     };
+}
+
+async function setCategory(id, category) {
+    const me = G;
+    try { await send('POST', 'sources/' + encodeURIComponent(id), { category }); }
+    catch (e) { if (G === me) say(e.message, true); }
+    if (G !== me) return;
+    await refresh();
+    if (G === me) shelf();
 }
 
 async function removeSource(id) {
@@ -459,6 +571,7 @@ function play(id) {
         G.cast = null;
     }
     const startAt = G.cast ? G.cast.t : (w && w.id === id && !w.done && w.t > 5) ? w.t : 0;
+    const began = (startAt > 0 && w && w.id === id && w.began) || Date.now();      // when this film was first started here: its token report counts from then
     G.msg = '';
     // controlsList: the player's own fullscreen button would fullscreen the bare
     // <video> and leave her caption, the talk button and these words behind.
@@ -492,6 +605,7 @@ function play(id) {
         <div class="mn-err" id="mn-err"></div>
         <button type="button" class="mn-fromstart" id="mn-fromstart">Watch from the start meanwhile</button>
         <button type="button" class="mn-fromstart" id="mn-again">Make the copy again</button>
+        <button type="button" class="mn-fromstart" id="mn-nextep"></button>
         <div class="mn-ask" id="mn-ask"><button type="button" data-what="video">No picture</button><button type="button" data-what="audio">No sound</button></div>
       </div></div>`;
     const stage = G.el.querySelector('#mn-stage'), video = G.el.querySelector('#mn-video');
@@ -501,8 +615,8 @@ function play(id) {
         ended: false, listeners: [], timers: [], lastCheck: Date.now(), facts: null, subs: '', track: null,
         // startAt = where the film is going; arrived = it is playing from there. Until it has
         // arrived, where you ARE is startAt, whatever the <video> says (0, while it loads)
-        lane: '', copy: null, hls: null, copyT: null, startAt, arrived: false, hold: 0, resumed: startAt > 0, lastT: 0, clean: 0,
-        nextIn: null, beating: false, beatT: null, sending: false, pressP: null, played: 0, sayT: null, seekT: null,
+        lane: '', copy: null, hls: null, copyT: null, startAt, began, arrived: false, hold: 0, resumed: startAt > 0, lastT: 0, clean: 0,
+        beating: false, beatT: null, sending: false, pressP: null, played: 0, sayT: null, seekT: null,
     };
     const on = (target, ev, fn) => { target.addEventListener(ev, fn); run.listeners.push([target, ev, fn]); };
     const every = (fn, ms) => run.timers.push(setInterval(fn, ms));
@@ -569,7 +683,7 @@ function play(id) {
     on(window, 'keyup', (e) => { if ((e.key || '').toLowerCase() === TALK_KEY && run.talking) stopTalking(run); });   // wherever the key comes up
     on(window, 'blur', () => { if (run.talking) stopTalking(run); });  // the key came up somewhere else
     on(document, 'visibilitychange', () => { if (document.hidden) checkpoint(run); });
-    on(window, 'pagehide', () => checkpoint(run, {}, true));
+    on(window, 'pagehide', () => { checkpoint(run, {}, true); if (!run.cast) sendBeat(null, true); });   // the tab is going: nothing is on here now (a film on a board plays on)
     const talk = stage.querySelector('#mn-talk');
     on(talk, 'pointerdown', (e) => { e.preventDefault(); startTalking(run); });
     for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) on(talk, ev, () => { if (run.talking) stopTalking(run); });
@@ -609,9 +723,12 @@ function play(id) {
     every(() => duckTick(run), 250);
     every(() => tick(run), 1000);
     every(() => sendBeat(run), BEAT_MS);
+    try { G.ctx.film?.({ key: run.id, title: run.title }); } catch (_) { /* no host to tell */ }
     every(() => castPoll(run), 2000);
     paintVoice(run);
-    if (voiceOff()) tell('Her voice is off, so her lines will only show as words. The 🔇 at the top right turns it on.', false, 12000);
+    if (voiceOff()) tell(G.ctx.beside
+        ? 'Her voice is off in this browser, so her lines will only show as words: in the chat, and over the film in fullscreen.'
+        : 'Her voice is off, so her lines will only show as words. The 🔇 at the top right turns it on.', false, 12000);
     stage.focus();
 }
 
@@ -955,7 +1072,6 @@ const lengthOf = (run) => run.facts?.duration || run.video.duration || 0;
 function info(run) {
     if (P !== run || !G) return;
     const v = run.video;
-    const hers = run.nextIn != null && !v.paused && !run.ended ? ` · her next line ${run.nextIn < 8 ? 'soon' : 'in about ' + clock(run.nextIn)}` : '';
     const c = run.copy, len = lengthOf(run);
     if (run.cast) {
         const k = run.cast;
@@ -963,7 +1079,7 @@ function info(run) {
         return;
     }
     const copy = c && c.state === 'running' ? ` · copy ready to ${clock(c.ready)}${c.speed ? ` (${c.speed}x)` : ''}` : '';
-    G.ctx.stageInfo(`${G.ctx.esc(run.title)} · ${clock(v.currentTime)}${len ? ' / ' + clock(len) : ''}${v.paused && !run.ended ? ' · paused' : ''}${copy}${hers}`);
+    G.ctx.stageInfo(`${G.ctx.esc(run.title)} · ${clock(v.currentTime)}${len ? ' / ' + clock(len) : ''}${v.paused && !run.ended ? ' · paused' : ''}${copy}`);
 }
 
 function tick(run) {
@@ -971,7 +1087,6 @@ function tick(run) {
     const v = run.video;
     paintVoice(run);
     if (v.paused || run.ended) return;
-    if (run.nextIn != null && run.nextIn > 0) run.nextIn -= 1;
     if (Math.floor(v.currentTime) % 5 === 0) info(run);
     if (Date.now() - run.lastCheck > CHECKPOINT_S * 1000) checkpoint(run);
     // Chromium plays a file whose sound or picture it can't decode as half a film, with no error:
@@ -1051,12 +1166,45 @@ function checkpoint(run, extra = {}, leaving = false) {
         if (!run.resumed && run.played < FIRST_SAVE_S && G.watching?.id && G.watching.id !== run.id && !G.watching.done) return;
     }
     const v = run.video, dur = Math.floor(lengthOf(run));
-    const args = { id: run.id, title: run.title, t: Math.floor((run.cast ? run.cast.t : v.currentTime) || 0), dur, ...extra };
+    const args = { id: run.id, title: run.title, t: Math.floor((run.cast ? run.cast.t : v.currentTime) || 0), dur, began: run.began, ...extra };
     // left during the credits: seen, not "continue at 1:52:00" for ever
     if (!args.done && dur > 600 && args.t > dur - Math.max(60, Math.min(300, dur * 0.04))) { args.done = true; args.t = 0; }
     run.lastCheck = Date.now();
     G.watching = { ...args, done: !!args.done };
+    if (G.ctx.checkpoint) { try { G.ctx.checkpoint(args, leaving); } catch (_) { /* the next one */ } return; }
     post(`/api/plugin/game-room/play/${GAME}/act`, { action: '_at', args, session: G.ctx.session() }, leaving).catch(() => {});
+}
+
+// ── what a film cost in tokens: a best-effort report at the credits (Krem, 2026-12-31) ──
+// Summed from the session's own rows: every reply of hers carries what its model calls used, and the three
+// kinds are three prices (new input, input the provider read from its cache, output). Counted from the moment
+// this film was first started in this session. Best effort: a provider that sends no usage is said, not
+// guessed; her turns in another session, and whatever a board or a tool spent elsewhere, are not in it.
+const tok = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+const num = (v) => (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0;
+
+async function tokenReport(since) {
+    const r = await fetch('/api/history?chat=' + encodeURIComponent(G.ctx.session()));
+    if (!r.ok) return '';
+    const rows = (await r.json()).messages || [];
+    let fresh = 0, cached = 0, wrote = 0, out = 0, turns = 0, blind = 0;
+    for (const m of rows) {
+        if (m.role !== 'assistant' || !(Date.parse(m.timestamp || '') >= since - 2000)) continue;
+        if (G.ctx.beside && !m.activity) continue;          // her main chat: a reminder's reply, another device's, are not this film's
+        const meta = m.metadata || {}, t = meta.tokens || null, whole = meta.turn && num(meta.turn.calls) > 0 ? meta.turn : null;
+        if (!t && !whole) continue;                         // not a reply of a model (the room's own lines)
+        turns++;
+        if (t?.estimated && !whole) { blind++; continue; }  // the provider sent no count for it
+        fresh += whole ? num(whole.prompt) : num(t.prompt);
+        cached += whole ? num(whole.cache_read) : num(t.cache_read_tokens);
+        wrote += whole ? num(whole.cache_write) : num(t.cache_write_tokens);
+        out += whole ? num(whole.completion) : num(t.content);
+    }
+    if (!turns) return '';
+    if (!(fresh + cached + wrote + out)) return 'No token counts came with her replies for this film (the provider did not send any).';
+    const all = fresh + cached + wrote;
+    return `This film in tokens: ${tok(all)} in (${tok(fresh)} new, ${tok(cached)} read from cache${wrote ? ', ' + tok(wrote) + ' written to cache' : ''}) and ${tok(out)} out, over ${turns} of her replies.`
+        + (blind ? ` ${blind} of them came with no count.` : '');
 }
 
 // The credits: the next beat says so, and the server gives her the moment.
@@ -1066,6 +1214,22 @@ function onEnded(run) {
     info(run);
     checkpoint(run, { t: 0, done: true });
     sendBeat(run);
+    // what it cost, once her credits line has had a moment to come (it is one of the film's replies)
+    const me = G;
+    setTimeout(() => tokenReport(run.began).then((text) => {
+        if (!text || G !== me) return;
+        console.log('[MOVIE] ' + text);
+        G.msg = text; G.bad = false;                       // it stays on the shelf, under the list
+        if (P === run) tell(text, false, 120000);
+        else if (!P && !G.picker) shelf();                 // already back on the shelf: said there now
+    }).catch(() => {}), 45000);
+    // an episode's credits: the one after it is a click away (in the browser; a film on a board goes on from the shelf)
+    const nx = run.cast ? null : nextEpisode(run.id), btn = run.stage.querySelector('#mn-nextep');
+    if (nx && btn) {
+        btn.textContent = '▶ Next episode: ' + nx.title;
+        btn.classList.add('on');
+        btn.onclick = () => { teardown(); play(nx.id); };
+    }
 }
 
 function teardown() {
@@ -1081,14 +1245,16 @@ function teardown() {
     if (run.talking) stopTalking(run, true);
     try { run.video.pause(); run.video.removeAttribute('src'); run.video.load(); } catch (_) { /* already gone */ }
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    if (run.cast && G?.ctx.beside) post(API + 'cast', { session: G.ctx.session() }, true, 'DELETE').catch(() => {});   // (in the room it plays on: the room is its remote again when opened)
     sendBeat(null, true);                         // the shelf: the server knows no film is on
+    try { G?.ctx.film?.(null); } catch (_) { /* no host to tell */ }
 }
 
 // ── the beat ─────────────────────────────────────────────────────────────────
 // Where the film is, to the server: every BEAT_MS while a film is on the
 // stage, and at once on play, pause, a jump and the credits. `run` null = the
-// shelf. Her clock is the server's count of these; a board that died stops
-// sending them and she goes quiet by herself.
+// shelf. The server holds her clock by these; a board that died stops
+// sending them, and a film nobody reports is one she says nothing about.
 
 async function sendBeat(run, leaving = false) {
     if (!G || (run && P !== run)) return;
@@ -1106,7 +1272,8 @@ async function sendBeat(run, leaving = false) {
     try {
         const res = await post(API + 'beat', body, leaving, 'POST', leaving ? undefined : stop.signal);
         const d = await res.json().catch(() => ({}));
-        if (run && P === run && res.ok) { if ('deaf' in d) run.deaf = d.deaf || ''; subsAre(run, d.subs); run.nextIn = d.next_in ?? null; wrongClock(d.mode); stuck(d.stuck); if (d.do) doThese(d.do); }
+        if (res.ok && d.clock && G) G.ctx.clock?.(d.clock);          // her clock as the server just left it: the room's pill
+        if (run && P === run && res.ok) { if ('deaf' in d) run.deaf = d.deaf || ''; subsAre(run, d.subs); if (d.do) doThese(d.do); restIs(run, !!d.rest); }
     } catch (_) { /* the next one */ }
     finally {
         clearTimeout(clockT);
@@ -1115,6 +1282,15 @@ async function sendBeat(run, leaving = false) {
             if (run.beatAgain && P === run) { run.beatAgain = false; sendBeat(run); }
         }
     }
+}
+
+// Beside a chat, a film nobody has played or talked over for half an hour is at REST (watch.py): the
+// chat is a plain chat again, with the film still on its board. The board lets go as well: the column's
+// own hold of the film, and the frames a typed line carries. Playing it takes it all up again.
+function restIs(run, rest) {
+    if (!!run.rest === rest) return;
+    run.rest = rest;
+    try { G?.ctx.film?.(rest ? null : { key: run.id, title: run.title }); } catch (_) { /* no host to tell */ }
 }
 
 // ── the film on a board ──────────────────────────────────────────────────────
@@ -1300,40 +1476,29 @@ function doThese(list, chat, board) {
     if (did) { clearTimeout(run.beatT); sendBeat(run); }
 }
 
-// Her turns keep failing (the server has tried several showings): said once,
-// with what usually cures it. The room's own toast says each failure's reason.
-function stuck(words) {
-    if (!words || !G || G.stuckTold) return;
-    G.stuckTold = true;
-    tell(words, true, 30000);
-}
-
-// The room's Cadence was set to another kind of clock for this game (a timer
-// runs with nothing playing): the server does nothing then, and this says why.
-function wrongClock(mode) {
-    if (!mode || !G || G.modeTold) return;
-    G.modeTold = true;
-    tell(`Her turns in this room are set to "${mode === 'timer' ? 'on a timer' : mode}", so she is not following the film. Movie Night runs her turns itself: in the sidebar's Cadence, put "her turns" back (the ↺) to "per event".`, true, 30000);
-}
-
 function beatSoon(run) {
     clearTimeout(run.beatT);
     run.beatT = setTimeout(() => sendBeat(run), 400);        // a scrub's pause-play-pause settles first
 }
 
-// Her turn ended. A turn that failed says so over the film; two silent ones
-// in a row are worth a word; words that waited for her go now.
+// Her turn ended. A turn that failed says so over the film (three in a row:
+// with what usually cures it, once); two silent ones in a row are worth a
+// word. The room's own pill counts the failures.
+const STUCK = ' Her turns on this film keep failing. If the reason is that the chat is longer than the model can hold: lower Context Limit in Settings > LLM to what the model\'s server really loaded. She is asked again by herself, less and less often.';
 function herTurnEnds(d) {
     if (!G || d?.chat !== G.ctx.session()) return;
-    const run = P;
-    if (d.error) tell(`Her turn did not go through: ${d.error}`, true, 15000);
+    if (G.ctx.beside && d.source !== 'cadence') return;     // her main chat: only her own lines on the film are the film's
+    if (d.error) {
+        G.failed = (G.failed || 0) + 1;
+        tell(`Her turn did not go through: ${d.error}` + (G.failed === 3 ? STUCK : ''), true, G.failed === 3 ? 30000 : 15000);
+    }
     else if (d.source === 'cadence') {
         // one quiet turn is nothing; two in a row is worth a word (a model that
         // thinks until its reply room is gone says nothing, for minutes each time)
         if (d.text) G.quiet = 0;
         else if (d.why && ++G.quiet >= 2) tell(`Her last ${G.quiet} turns had no words: ${d.why}.`, true, 15000);
     }
-    if (d.text && !d.error) G.stuckTold = false;                     // a turn went through: a later run of failures is said again
+    if (d.text && !d.error) G.failed = 0;                            // a turn went through: a later run of failures is said again
     if (d.text && !G.toolsChecked) { G.toolsChecked = true; checkTools(); }
 }
 
@@ -1421,7 +1586,11 @@ async function checkTools() {
 // This button is that one, on the stage.
 
 function roomVoice() { return G?.ctx.root()?.querySelector('#gr-speak') || null; }
-function voiceOff() { const b = roomVoice(); return !!b && !b.textContent.includes('🔊'); }
+function voiceOff() {
+    if (G?.ctx.beside) return !!G.ctx.voice && !G.ctx.voice();       // beside a chat: the page's own TTS switch
+    const b = roomVoice();
+    return !!b && !b.textContent.includes('🔊');
+}
 
 function paintVoice(run) {
     const b = run.stage.querySelector('#mn-voice');
@@ -1486,12 +1655,17 @@ async function stopTalking(run, drop = false) {
     finally { run.sending = false; }
 }
 
-// The server's frames of the last stretch, to go with spoken words. The
-// film's name, its place and its lines ride every turn by themselves.
-async function lookFrames() {
+// The server's frames of the last stretch, to go with spoken or typed words. The
+// film's name, its place and its lines ride every turn by themselves. Over a
+// film the person PAUSED, it is the one frame on the screen, whole: they are
+// asking about what they are looking at (a talk button held over a running
+// film is not that pause).
+async function lookFrames(run) {
     if (!G) return [];
     try {
-        const d = await send('POST', 'look', { session: G.ctx.session() });
+        const v = run?.video;
+        const still = run && P === run && !run.cast && run.arrived && !run.ended && v?.paused ? placeOf(run) : null;
+        const d = await send('POST', 'look', still === null ? { session: G.ctx.session() } : { session: G.ctx.session(), still });
         return (d.frames || []).map(f => ({ ...f, filename: 'movie.jpg' }));
     } catch (_) { return []; }
 }
@@ -1513,9 +1687,15 @@ async function lookFrames() {
 // empty box with no bubble yet reads as a line that was lost.
 const SHEET_WAIT_MS = 6000;
 
-function putBack(text) {
+function putBack(text, chat = null) {
     const input = document.getElementById('prompt-input');
     if (!input || !text) return;
+    if (chat && (document.getElementById('chat-select')?.value || '') !== chat) {
+        // beside a chat, and another chat is on screen now: in ITS box the next Enter would send a remark
+        // about the film there
+        showToast(`Not sent: "${text.length > 60 ? text.slice(0, 60) + '…' : text}" was for the film beside ${chat}.`, 'warning', 9000);
+        return;
+    }
     input.value = input.value.trim() ? text + '\n' + input.value : text;
     input.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -1536,14 +1716,15 @@ function dropOldSheets() {
 // before it. Resolves when the line has been handed over, not when she has
 // answered.
 function lineOut(run, text, refocus, after = () => {}) {
+    const chat = G?.ctx.beside ? G.ctx.session() : null;         // whose line it is, should the chat on screen change meanwhile
     run.typed = (run.typed || Promise.resolve()).then(async () => {
-        const images = P === run ? await Promise.race([lookFrames(), new Promise(r => setTimeout(() => r([]), SHEET_WAIT_MS))]) : [];
+        const images = P === run ? await Promise.race([lookFrames(run), new Promise(r => setTimeout(() => r([]), SHEET_WAIT_MS))]) : [];
         after();
-        if (P !== run || !G) { putBack(text); return; }          // the film was closed meanwhile: the words are back in the box, not gone
+        if (P !== run || !G) { putBack(text, chat); return; }    // the film was closed meanwhile: the words are back in the box, not gone
         // not waited for: the room's send takes the box before its first wait, so the next line
         // keeps its place, and it does not sit here until her whole reply to this one has ended
-        sendTalk(run, { text, images, refocus }).catch(() => putBack(text));
-    }).catch(() => { after(); putBack(text); });
+        sendTalk(run, { text, images, refocus, chat }).catch(() => putBack(text, chat));
+    }).catch(() => { after(); putBack(text, chat); });
     return run.typed;
 }
 
@@ -1557,6 +1738,8 @@ function typedLines(run) {
     };
     const take = (e) => {
         if (P !== run || !G) return;
+        if (G.ctx.beside && (document.getElementById('chat-select')?.value || '') !== G.ctx.session()) return;   // another chat is on screen: its lines are its own
+        if (run.rest) return;                            // the film is at rest: a line is the plain chat's, with no picture
         const input = document.getElementById('prompt-input');
         if (!input) return;
         if (e.type === 'keydown') {
@@ -1596,7 +1779,7 @@ function typedLines(run) {
 // minutes later with nothing said, and a second line wiped the first.
 async function sendTalk(run, item) {
     const ctx = G?.ctx;
-    if (!ctx) { putBack(item.text); return; }
+    if (!ctx) { putBack(item.text, item.chat); return; }
     const sent = await ctx.sendTurn({ text: item.text, images: item.images, refocus: !!item.refocus, queue: true });
-    if (sent === false) putBack(item.text);                          // the room closed under it: back in the box
+    if (sent === false) putBack(item.text, item.chat);               // the room closed under it: back in the box
 }

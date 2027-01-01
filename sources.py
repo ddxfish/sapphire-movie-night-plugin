@@ -12,6 +12,7 @@
 # here writes anything but the list of sources itself (the plugin's own state
 # file). A device's login never comes here: it stays with the device.
 import os
+import re
 import secrets
 import threading
 import time
@@ -23,6 +24,34 @@ PLUGIN = 'game-movie-night'
 GAME = 'movie-night'
 STATE_KEY = 'sources'
 KINDS = ('folder', 'device')
+# What a source HOLDS. The shelf's tabs are these, not the folders' own names: three folders called Movies,
+# films and movies were three tabs for one thing (Krem, 2026-12-31). A source has one; the person picks it when
+# they add the folder (guessed from its name) and can change it on the shelf.
+CATEGORIES = (('movies', 'Movies'), ('tv', 'TV'), ('sports', 'Sports'), ('home', 'Home videos'),
+              ('ambient', 'Ambient'), ('other', 'Other'))
+_GUESS = (
+    ('tv', {'tv', 'tvshows', 'television', 'show', 'shows', 'series', 'episodes', 'anime', 'cartoons'}),
+    ('sports', {'sport', 'sports', 'nfl', 'nba', 'mlb', 'nhl', 'f1', 'ufc', 'football', 'soccer', 'hockey',
+                'baseball', 'basketball', 'boxing', 'racing', 'matches'}),
+    ('home', {'home', 'homevideos', 'family', 'personal', 'camcorder', 'holidays', 'vacation', 'vacations'}),
+    ('ambient', {'ambient', 'ambience', 'fireplace', 'fireplaces', 'scenery', 'background', 'backgrounds',
+                 'aquarium', 'relax', 'relaxing'}),
+)
+
+
+def category_of(name):
+    """The category a folder called `name` most likely holds: by the words of its own name, Movies when
+    none of them says."""
+    words = set(re.split(r'[^a-z0-9]+', str(name or '').lower()))
+    for cat, known in _GUESS:
+        if words & known:
+            return cat
+    return 'movies'
+
+
+def _category(given, name):
+    given = str(given or '').strip().lower()
+    return given if given in dict(CATEGORIES) else category_of(name)
 SCAN_TTL = 20.0                               # a folder's scan is reused this long
 DEVICE_TTL = 60.0                             # a device's: every folder of it is a question over the network
 DOWN_TTL = 20.0                               # a device that did not answer is not asked again for this long
@@ -71,7 +100,23 @@ def listed():
     if got is None:
         got = _old_folders()
         store.save(STATE_KEY, got)
-    return [s for s in got if isinstance(s, dict) and s.get('id') and s.get('kind') in KINDS]
+    # (a source saved before there were categories is read as what its name says, until the person says)
+    return [dict(s, category=_category(s.get('category'), s.get('label')))
+            for s in got if isinstance(s, dict) and s.get('id') and s.get('kind') in KINDS]
+
+
+def set_category(sid, category):
+    """What a source holds, said by the person. The source; ValueError says why not."""
+    category = str(category or '').strip().lower()
+    if category not in dict(CATEGORIES):
+        raise ValueError('That is not one of the shelf\'s categories.')
+    have = listed()
+    src = next((s for s in have if s['id'] == sid), None)
+    if not src:
+        raise ValueError('No such source.')
+    src['category'] = category
+    _store().save(STATE_KEY, have)
+    return src
 
 
 # ── devices ──────────────────────────────────────────────────────────────────
@@ -145,7 +190,7 @@ def _room(have, clash):
         raise ValueError('That is as many sources as the shelf holds. Remove one first.')
 
 
-def add_folder(path, label=''):
+def add_folder(path, label='', category=''):
     """Add a folder as a source. Returns the source; ValueError says why not,
     in words for the person."""
     raw = str(path or '').strip()
@@ -162,11 +207,12 @@ def add_folder(path, label=''):
     _room(have, any(s['kind'] == 'folder' and Path(s['path']) == p for s in have))
     src = {'id': 'f' + secrets.token_hex(4), 'kind': 'folder',
            'label': (str(label or '').strip() or p.name or str(p))[:60], 'path': str(p)}
+    src['category'] = _category(category, src['label'])
     _store().save(STATE_KEY, have + [src])
     return src
 
 
-def add_device(device_id, path='', label=''):
+def add_device(device_id, path='', label='', category=''):
     """Add a folder of a device as a source. ValueError says why not."""
     path = str(path or '').strip('/')
     try:
@@ -180,6 +226,7 @@ def add_device(device_id, path='', label=''):
     _room(have, any(s['kind'] == 'device' and s.get('device') == door.id and s.get('path', '') == path for s in have))
     src = {'id': 'n' + secrets.token_hex(4), 'kind': 'device', 'device': door.id,
            'label': (str(label or '').strip() or path.rpartition('/')[2] or door.label)[:60], 'path': path}
+    src['category'] = _category(category, src['label'])
     _store().save(STATE_KEY, have + [src])
     return src
 
@@ -326,7 +373,7 @@ def resolve(vid):
         return None
     if st['dir']:
         return None
-    film = {'id': vid, 'source': sid, 'rel': rel, 'name': name, 'title': films.title_of(name),
+    film = {'id': vid, 'source': sid, 'rel': rel, 'name': name, 'title': films.shown_title(name, rel.rpartition('/')[0]),
             'key': f"{vid}:{st['size']}:{st['mtime']}", 'size': st['size'], 'where': _where(src),
             'fs': fs, 'path': path, 'src': path or (lambda: fs.open(rel))}
     if device:
@@ -405,6 +452,7 @@ def browse(path='', device=''):
                        for f in items if f['dir'] and not films.skipped(f['name'])), key=lambda d: d['name'].lower())
         videos = _videos(items)
         return {'device': door.id, 'label': door.label, 'path': raw, 'parent': raw.rpartition('/')[0], 'videos': videos,
+                'category': category_of(raw.rpartition('/')[2]),
                 'dirs': dirs[:MAX_BROWSE], 'more': max(0, len(dirs) - MAX_BROWSE), 'addable': bool(raw) or videos > 0}
     if not raw:
         return {'path': '', 'parent': '', 'videos': 0, 'addable': False,
@@ -431,5 +479,5 @@ def browse(path='', device=''):
         raise ValueError(f"Sapphire's own user may not read {p}.")
     dirs.sort(key=lambda d: d['name'].lower())
     parent = str(p.parent) if p.parent != p else ''
-    return {'path': str(p), 'parent': parent, 'videos': videos, 'addable': True,
+    return {'path': str(p), 'parent': parent, 'videos': videos, 'addable': True, 'category': category_of(p.name),
             'dirs': dirs[:MAX_BROWSE], 'more': max(0, len(dirs) - MAX_BROWSE)}

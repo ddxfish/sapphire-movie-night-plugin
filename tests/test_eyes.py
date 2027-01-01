@@ -51,6 +51,16 @@ class TestSheet:
         from PIL import Image
         assert got == pytest.approx([5.0], abs=0.11) and Image.open(io.BytesIO(jpg)).size == (160, 90)
 
+    def test_one_moment_whole_is_the_films_own_size_and_never_wider_than_full(self, film_file, monkeypatch):
+        from PIL import Image
+        v = eyes.probe(film_file)['video']
+        jpg, got = eyes.sheet(film_file, [5.0], cell_w=0)
+        assert got == pytest.approx([5.0], abs=0.11) and Image.open(io.BytesIO(jpg)).size == (v['width'], v['height'])
+        monkeypatch.setattr(eyes, 'FULL_W', 100)
+        jpg, _got = eyes.sheet(film_file, [5.0], cell_w=0)
+        w, h = Image.open(io.BytesIO(jpg)).size
+        assert w == 100 and h == pytest.approx(100 * v['height'] / v['width'], abs=2) and h % 2 == 0
+
     def test_nothing_asked_or_nothing_there_is_no_picture(self, film_file, tmp_path):
         assert eyes.sheet(film_file, []) == (None, [])
         junk = tmp_path / 'junk.mkv'

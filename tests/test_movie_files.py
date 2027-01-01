@@ -123,6 +123,10 @@ class TestEngine:
         assert st['watching'] is None and eng.whose_turn(st) == 'player'
         eng.apply_action(st, 'player', 'at', {'id': 'abc', 'title': 'T', 't': '42.7', 'dur': 100})
         assert st['watching'] == {'id': 'abc', 'title': 'T', 't': 42.7, 'dur': 100.0, 'done': False}
+        eng.apply_action(st, 'player', 'at', {'id': 'abc', 't': 5, 'began': 1798690000000})
+        assert st['watching']['began'] == 1798690000000                  # when the film was first started: its token report counts from there
+        eng.apply_action(st, 'player', 'at', {'id': 'abc', 't': 5, 'began': 'soon'})
+        assert 'began' not in st['watching']
         eng.apply_action(st, 'player', 'at', {'id': 'abc', 't': 0, 'done': True})
         assert st['watching']['done'] is True
         eng.apply_action(st, 'player', 'at', {})
@@ -273,3 +277,37 @@ def test_a_long_ass_override_block_is_not_read_out_as_dialogue():
     assert len(block) > 60
     text = f'[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,{block}Hello there.\n'
     assert films.parse_ass(text)[0]['text'] == 'Hello there.'
+
+
+class TestEpisodes:
+    """A TV source is grouped by show and season, and the shelf knows what comes next (Krem, 2026-12-31)."""
+
+    def test_the_files_own_name_says_show_season_and_episode(self, films):
+        ep = films.episode_of('Star.Trek.The.Next.Generation.S01E02.Encounter.at.Farpoint.1080p.BluRay.x265.mkv')
+        assert ep == {'show': 'Star Trek The Next Generation', 'season': 1, 'episode': 2, 'title': 'Encounter at Farpoint'}
+        assert films.episode_of('some show - s03e11 - the long night.mp4') == {
+            'show': 'some show', 'season': 3, 'episode': 11, 'title': 'the long night'}
+        assert films.episode_of('Show 2x07 Title.mkv')['season'] == 2 and films.episode_of('Show 2x07 Title.mkv')['episode'] == 7
+        assert films.episode_of('Show.S01E01E02.Pilot.mkv')['episode'] == 1          # a double episode is its first
+
+    def test_the_folders_say_it_when_the_name_does_not(self, films):
+        assert films.episode_of('S01E03 - The Naked Now.mkv', 'Star Trek TNG/Season 1') == {
+            'show': 'Star Trek TNG', 'season': 1, 'episode': 3, 'title': 'The Naked Now'}
+        assert films.episode_of('Datalore.mkv', 'Star Trek TNG/Season 01') == {
+            'show': 'Star Trek TNG', 'season': 1, 'episode': None, 'title': 'Datalore'}
+        # the source itself is the show: its folders are the seasons
+        assert films.episode_of('1x04 Code of Honor.mkv', 'Season 1') == {'show': '', 'season': 1, 'episode': 4, 'title': 'Code of Honor'}
+        assert films.episode_of('Blooper Reel.mkv', 'Star Trek TNG/Specials')['season'] == 0
+        # a folder that only holds shows does not become one: the name's own show wins
+        assert films.episode_of('Some.Show.S01E02.mkv', 'Shows')['show'] == 'Some Show'
+
+    def test_a_film_is_not_an_episode(self, films):
+        for name in ('The.Thing.1982.1080p.BluRay.mkv', 'Se7en (1995).mkv', '2001 A Space Odyssey 1968.mkv',
+                     'Blade Runner 2049 (2017).mkv', 'x264 sample.mkv', 'Catch-22 1970.mkv'):
+            assert films.episode_of(name) is None, name
+            assert films.shown_title(name) == films.title_of(name)
+
+    def test_an_episode_is_called_by_show_number_and_title(self, films):
+        assert films.shown_title('Some.Show.S01E02.The.Long.Night.720p.HDTV.x264-GRP.mkv') == 'Some Show S01E02 The Long Night'
+        assert films.shown_title('S01E03 - The Naked Now.mkv', 'Star Trek TNG/Season 1') == 'Star Trek TNG S01E03 The Naked Now'
+        assert films.shown_title('Datalore.mkv', 'Star Trek TNG/Season 1') == 'Datalore'      # not numbered: its own name

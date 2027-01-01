@@ -620,3 +620,70 @@ def test_asking_about_a_stopped_job_with_an_old_way_copy_does_not_go_round_for_e
     pm.is_running = lambda: False
     monkeypatch.setattr(copies, '_job', {'dir': d, 'pm': pm, 'began': time.time(), 'film': 'loop.mkv'})
     assert copies.status(film, 't')['state'] == 'failed'
+
+
+def test_the_cache_is_out_of_the_data_folder_and_the_old_one_goes(tmp_path, monkeypatch):
+    """0.14.0: the cache moved to Sapphire's cache folder, a folder per install; the one in the data folder is removed
+    once. Both of core's folders are this test's own: these tests run without core's temp install."""
+    from core import paths
+    monkeypatch.setattr(paths, 'user', lambda *p, **k: tmp_path.joinpath('user', *map(str, p)))
+    monkeypatch.setattr(paths, 'cache', lambda *p: tmp_path.joinpath('cache', *map(str, p)))
+    monkeypatch.setattr(eyes, 'CACHE', None)
+    old = tmp_path / 'user' / 'game-room' / 'library' / 'movie-night' / 'cache'
+    (old / 'copies' / 'x').mkdir(parents=True)
+    (old.parent / 'keep.txt').write_text('not the cache')
+    assert eyes.cache_dir().parent == tmp_path / 'cache' / 'movie-night'
+    eyes.drop_old_cache()
+    assert not old.exists() and (old.parent / 'keep.txt').is_file()
+
+
+def test_the_move_takes_given_subtitles_and_what_was_heard_along(tmp_path, monkeypatch):
+    """A subtitle file a person gave and hours of speech-to-text are not cache: they are moved to the
+    kept folder, from the old place and from the cache folder (where a build before the release wrote
+    them, having removed the old folder whole), and read from there."""
+    from core import paths
+    monkeypatch.setattr(paths, 'user', lambda *p, **k: tmp_path.joinpath('user', *map(str, p)))
+    monkeypatch.setattr(paths, 'cache', lambda *p: tmp_path.joinpath('cache', *map(str, p)))
+    monkeypatch.setattr(eyes, 'CACHE', None)
+    monkeypatch.setattr(eyes, '_own', {'dir': None, 'map': {}})
+    key = 'a-film|10|20'
+    name = eyes.name_of(key) + '.json'
+    old = tmp_path / 'user' / 'game-room' / 'library' / 'movie-night' / 'cache'
+    for kind in ('given', 'heard', 'subs'):
+        (old / kind).mkdir(parents=True)
+    (old / 'copies' / 'x').mkdir(parents=True)
+    (old / 'given' / name).write_text(json.dumps({'name': 'mine.srt', 'cues': [{'start': 1.0, 'end': 2.0, 'text': 'Old.'}]}))
+    (old / 'heard' / name).write_text(json.dumps({'cues': [], 'done': [[0, 30]]}))
+    (old / 'owners.json').write_text(json.dumps({eyes.name_of(key): 'src1'}))
+    other = eyes.name_of('another|1|2') + '.json'
+    (eyes.cache_dir() / 'given').mkdir(parents=True)
+    (eyes.cache_dir() / 'given' / other).write_text(json.dumps({'name': 'new.srt', 'cues': [{'start': 1.0, 'end': 2.0, 'text': 'New.'}]}))
+    eyes.drop_old_cache()
+    assert not old.exists()
+    assert eyes.given_kept(key)['cues'][0]['text'] == 'Old.' and eyes.heard_kept(key)['done'] == [[0, 30]]
+    assert eyes.given_kept('another|1|2')['name'] == 'new.srt'
+    assert not (eyes.cache_dir() / 'given' / other).exists()
+    assert str(eyes._kept_file('given', key)).startswith(str(tmp_path / 'user'))       # in the data folder
+    assert str(eyes._kept_file('subs', key)).startswith(str(tmp_path / 'cache'))       # a read track IS cache
+    with eyes._own_lock:
+        assert eyes._owners().get(eyes.name_of(key)) == 'src1'
+    eyes.drop_old_cache()                                              # a second start: nothing to do, nothing lost
+    assert eyes.given_kept(key) and eyes.given_kept('another|1|2')
+
+
+def test_a_kept_file_that_cannot_be_moved_stays_where_it_is(tmp_path, monkeypatch):
+    import shutil
+    from core import paths
+    monkeypatch.setattr(paths, 'user', lambda *p, **k: tmp_path.joinpath('user', *map(str, p)))
+    monkeypatch.setattr(paths, 'cache', lambda *p: tmp_path.joinpath('cache', *map(str, p)))
+    monkeypatch.setattr(eyes, 'CACHE', None)
+    old = tmp_path / 'user' / 'game-room' / 'library' / 'movie-night' / 'cache'
+    (old / 'given').mkdir(parents=True)
+    (old / 'copies' / 'x').mkdir(parents=True)
+    (old / 'given' / ('a' * 24 + '.json')).write_text('{}')
+
+    def full(*a, **k):
+        raise OSError('disk full')
+    monkeypatch.setattr(shutil, 'move', full)
+    eyes.drop_old_cache()
+    assert (old / 'given' / ('a' * 24 + '.json')).is_file() and not (old / 'copies').exists()

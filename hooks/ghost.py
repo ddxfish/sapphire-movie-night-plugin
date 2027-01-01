@@ -17,6 +17,8 @@ def ghost_inject(event):
     chat = getattr(event, 'chat_name', None)
     if not chat:
         return
+    if getattr(event, 'by_person', True) is False:
+        return                                          # a reminder, a task, an outside ask: nobody is "talking to you now"
     try:
         import watch
         text = watch.ghost(chat, getattr(event, 'input', '') or '')

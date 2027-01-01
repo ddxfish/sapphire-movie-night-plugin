@@ -76,7 +76,7 @@ class TestAdding:
         store.data.pop(sources.STATE_KEY)                                  # an install that never had sources
         old = [{'id': 'movies', 'kind': 'folder', 'label': 'Movies', 'path': str(tmp_path)}]
         monkeypatch.setattr(sources, '_old_folders', lambda: old)
-        assert sources.listed() == old
+        assert sources.listed() == [dict(old[0], category='movies')]
         sources.remove('movies')
         assert sources.listed() == []                                      # removed stays removed: not seeded twice
 
@@ -235,3 +235,51 @@ def test_no_test_here_can_reach_the_real_shelf_or_cache(tmp_path):
         return
     here = Path(__file__).absolute().parents[4]                        # the install these files sit in
     assert not str(paths.user('x')).startswith(str(here / 'user')), 'core is on the real install'
+
+
+class TestCategories:
+    """What a source holds is its tab on the shelf (Krem, 2026-12-31: folders called Movies, films and
+    movies were three tabs for one thing)."""
+
+    def test_a_folder_is_guessed_from_its_own_name(self):
+        for name, cat in (('Movies', 'movies'), ('films', 'movies'), ('movies', 'movies'), ('Videos', 'movies'),
+                          ('TV', 'tv'), ('TV Shows', 'tv'), ('tv_shows', 'tv'), ('Series', 'tv'), ('Anime', 'tv'),
+                          ('Sports', 'sports'), ('NFL 2026', 'sports'), ('Home Videos', 'home'), ('family', 'home'),
+                          ('Fireplace', 'ambient'), ('ambient', 'ambient'), ('', 'movies'), ('outvie', 'movies')):
+            assert sources.category_of(name) == cat, name
+
+    def test_a_source_is_given_one_when_added_and_the_person_can_say(self, store, tmp_path):
+        (tmp_path / 'Star Trek').mkdir()
+        (tmp_path / 'Shows').mkdir()
+        (tmp_path / 'films').mkdir()
+        said = sources.add_folder(str(tmp_path / 'Star Trek'), category='tv')      # the name says nothing: the person did
+        guessed = sources.add_folder(str(tmp_path / 'Shows'))
+        plain = sources.add_folder(str(tmp_path / 'films'), category='no-such-thing')
+        assert (said['category'], guessed['category'], plain['category']) == ('tv', 'tv', 'movies')
+        assert [s['category'] for s in sources.listed()] == ['tv', 'tv', 'movies']
+        assert sources.set_category(plain['id'], 'Ambient')['category'] == 'ambient'
+        assert [s['category'] for s in sources.listed()] == ['tv', 'tv', 'ambient']
+        for sid, cat, word in ((plain['id'], 'westerns', 'not one of'), ('nope', 'tv', 'No such source')):
+            with pytest.raises(ValueError, match=word):
+                sources.set_category(sid, cat)
+
+    def test_a_source_saved_before_categories_reads_as_what_its_name_says(self, store, tmp_path):
+        old = [{'id': 'tv', 'kind': 'folder', 'label': 'TV', 'path': str(tmp_path)},
+               {'id': 'f1234', 'kind': 'folder', 'label': 'films', 'path': str(tmp_path)}]
+        store.save(sources.STATE_KEY, old)
+        assert [s['category'] for s in sources.listed()] == ['tv', 'movies']
+        assert 'category' not in store.get(sources.STATE_KEY)[0]            # reading it writes nothing
+
+    def test_the_library_says_each_sources_category_and_the_shelfs_own_list(self, library):
+        import importlib
+        routes = importlib.import_module('routes.files')
+        lib = routes.library()
+        assert [s['category'] for s in lib['sources']] == ['movies']
+        assert [c['id'] for c in lib['categories']] == ['movies', 'tv', 'sports', 'home', 'ambient', 'other']
+        assert routes.source_set(sid=library['id'], body={'category': 'tv'})['source']['category'] == 'tv'
+        assert routes.source_set(sid=library['id'], body={'category': 'x'})[1] == 400
+        assert routes.library()['sources'][0]['category'] == 'tv'
+
+    def test_the_picker_offers_a_guess_for_the_folder_it_shows(self, tmp_path):
+        (tmp_path / 'TV Shows').mkdir()
+        assert sources.browse(str(tmp_path / 'TV Shows'))['category'] == 'tv'

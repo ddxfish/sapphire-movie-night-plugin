@@ -42,8 +42,9 @@ def library(**_):
     for s in sources.listed():
         state, why = sources.state_of(s)
         srcs.append({'id': s['id'], 'kind': s['kind'], 'label': s['label'], 'path': s.get('path', ''),
-                     'device': s.get('device', ''), 'state': state, 'why': why, 'files': count.get(s['id'], 0)})
-    return {'sources': srcs, 'files': files}
+                     'device': s.get('device', ''), 'state': state, 'why': why, 'files': count.get(s['id'], 0),
+                     'category': s['category']})
+    return {'sources': srcs, 'files': files, 'categories': [{'id': k, 'label': v} for k, v in sources.CATEGORIES]}
 
 
 def devices(**_):
@@ -62,12 +63,20 @@ def source_add(body=None, **_):
     body = body or {}
     try:
         if body.get('device'):
-            src = sources.add_device(str(body['device']), body.get('path'), body.get('label'))
+            src = sources.add_device(str(body['device']), body.get('path'), body.get('label'), body.get('category'))
         else:
-            src = sources.add_folder(body.get('path'), body.get('label'))
+            src = sources.add_folder(body.get('path'), body.get('label'), body.get('category'))
     except ValueError as e:
         return {'error': str(e)}, 400
     return {'status': 'ok', 'source': src}
+
+
+def source_set(sid=None, body=None, **_):
+    """What a source holds (its category on the shelf), changed by the person."""
+    try:
+        return {'status': 'ok', 'source': sources.set_category(str(sid or ''), (body or {}).get('category'))}
+    except ValueError as e:
+        return {'error': str(e)}, 400
 
 
 def source_remove(sid=None, **_):
@@ -300,15 +309,59 @@ def hls(kind=None, vid=None, name=None, **_):
 
 
 def _session(body):
-    """The Movie Night session a board names, or None."""
+    """The chat a board names: a Movie Night session of the Game Room, or a plain chat the board is open
+    beside (App View). None for any other: a private chat, a chat room, another game's session."""
     chat = str((body or {}).get('session') or '').strip()
     if not chat:
         return None
     try:
         import gameroom_core as gc
-        return chat if gc.game_session(chat) == GAME else None
+        if gc.game_session(chat) == GAME:
+            return chat
+        from core import activity
+        return chat if not activity.refusal(chat) else None
     except Exception:
         return None
+
+
+def _plain(body):
+    """The PLAIN chat a board beside it names (never a Game Room session: the room keeps that state)."""
+    chat = _session(body)
+    try:
+        import gameroom_core as gc
+        return chat if chat and gc.game_session(chat) != GAME else None
+    except Exception:
+        return None
+
+
+def state(query=None, **_):
+    """Beside a plain chat: where you were in which film (Continue). The room's own state route and its
+    new-session are a session's: new-session writes a "sit down" pair into the chat, which a plain chat
+    must never get."""
+    chat = _plain(query)
+    if not chat:
+        return {'error': 'not a chat a film can be open beside'}, 400
+    import gameroom_core as gc
+    st = gc.load_state(GAME, chat) or {}
+    return {'round': {'phase': 'idle'}, 'watching': st.get('watching')}
+
+
+def at(body=None, **_):
+    """Beside a plain chat: remember where you are ({id, title, t, dur, began, done})."""
+    chat = _plain(body)
+    if not chat:
+        return {'error': 'not a chat a film can be open beside'}, 400
+    import gameroom_core as gc
+    _meta, engine = gc.get_game(GAME)
+    try:
+        where = engine._watching((body or {}).get('args') or {})
+    except Exception as e:
+        return {'error': str(e)}, 400
+    with gc.session_lock(GAME, chat):
+        st = gc.load_state(GAME, chat) or engine.new_session()
+        st['watching'] = where
+        gc.save_state(GAME, st, chat)
+    return {'ok': True}
 
 
 def beat(body=None, **_):
@@ -322,7 +375,11 @@ def look(body=None, **_):
     chat = _session(body)
     if not chat:
         return {'error': 'not a Movie Night session'}, 400
-    return {'frames': watch.look(chat)}
+    still = (body or {}).get('still')
+    if still is None:
+        import cast
+        still = cast.still(chat)                        # the film is on a board: the server knows where it stands
+    return {'frames': watch.look(chat, still=still)}
 
 
 # ── the film on a board's glass (cast.py, first stage) ──

@@ -76,7 +76,7 @@ JPEG_Q = 70
 BEAT_S = 5.0
 PACKET_MAX = 480 * 1024     # under glass's own limit (512 KB)
 RECTS = 4
-LISTEN_S = 8                # the board's mic listens up to this long after a tap; it ends when the talking stops
+LISTEN = ''                 # how long the board's mic listens after a tap: no length said = the board's own longest question (its setting); it ends when the talking stops
 HEARD = re.compile(r'^Heard: "(.*)"$', re.S)   # the device door's word for a recording with speech in it
 WHO = 'movie-night'         # the name the board is lent under
 BURST = 3                   # packets sent before the board has taken one: what it holds
@@ -215,6 +215,7 @@ class _Cast:
                 engine.run(self.device, 'speaker', 'volume', str(int(cmd.get('level') or 0)), owner=True)
             except Exception as e:
                 logger.info(f"[MOVIE] {self.device}: its volume was not set ({e})")
+            self._beat(force=True)                  # said at once, as the rest is: her tool is waiting to hear it was done
             return True
         if not later and not same:
             if action == 'pause':
@@ -352,7 +353,7 @@ class _Cast:
         self._banner('listening...')
         try:
             from core.devices import engine
-            said, ok = engine.run(self.device, 'mic', 'listen', str(LISTEN_S), owner=True)
+            said, ok = engine.run(self.device, 'mic', 'listen', LISTEN, owner=True)
         except Exception as e:
             said, ok = str(e), False
         heard = HEARD.match(str(said or '').strip()) if ok else None
@@ -408,8 +409,16 @@ class _Cast:
         self._beat(force=True)
 
     def glance(self):
-        """What she is shown with a question asked at the board: the frames of the last stretch."""
-        return watch.look(self.chat)
+        """What she is shown with a question asked at the board: the frames of the last stretch. Over a film
+        someone PAUSED (not the pause a question makes by itself): the frame it stands on, whole."""
+        still = self.still()
+        return watch.look(self.chat) if still is None else watch.look(self.chat, still=still)
+
+    def still(self):
+        """Film seconds the picture stands on when someone PAUSED the film; None while it plays, at its end,
+        and in the pause a question makes by itself."""
+        with _lock:
+            return self.place if self.paused and self.hold == 'asked' and not self.ended and not self.gone else None
 
     def _banner(self, words):
         """A word across the foot of the frozen picture (a packet with no sound: the speaker stays free)."""
@@ -931,6 +940,14 @@ def stop_all():
             stop(chat)
         except Exception as e:
             logger.info(f"[MOVIE] a film was not taken off its board ({e})")
+
+
+def still(chat):
+    """Where this session's film stands paused on a board (film seconds), or None: no film on a board, or not
+    paused by someone. A line TYPED in the room while the film is on a board asks about that frame too."""
+    with _lock:
+        cast = _casts.get(chat)
+    return cast.still() if cast else None
 
 
 def status(chat):

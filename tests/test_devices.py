@@ -82,7 +82,7 @@ class TestDeviceSource:
         with pytest.raises(ValueError, match='whole device'):
             sources.add_device('nas', '')
         src = sources.add_device('nas', '/movies/')
-        assert src == {'id': src['id'], 'kind': 'device', 'device': 'nas', 'label': 'movies', 'path': 'movies'}
+        assert src == {'id': src['id'], 'kind': 'device', 'device': 'nas', 'label': 'movies', 'path': 'movies', 'category': 'movies'}
         assert src['id'].startswith('n') and sources.listed() == [src]
         with pytest.raises(ValueError, match='already'):
             sources.add_device('nas', 'movies')

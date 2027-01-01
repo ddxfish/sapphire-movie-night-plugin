@@ -252,7 +252,7 @@ class TestTalkingToHerAtTheBoard:
 
     def test_a_tap_and_a_question_and_the_film_goes_on_as_her_turn_begins(self, board, talk):
         self.tap(board, talk)
-        assert talk.heard['asked'] == [('board', 'mic', 'listen', str(cast.LISTEN_S), True)]
+        assert talk.heard['asked'] == [('board', 'mic', 'listen', cast.LISTEN, True)]
         assert talk.heard['said'] == [('board', 'who is the old man')]
         assert talk.paused and talk.hold == 'tap'                      # the question is on its way to her
         at = talk.place
@@ -318,8 +318,20 @@ class TestTalkingToHerAtTheBoard:
         assert entries[0]['key'] and (entries[0]['w'], entries[0]['h']) == (320, 240)
 
     def test_the_glance_is_the_films_own_sheet(self, board, talk, monkeypatch):
-        monkeypatch.setattr(watch, 'look', lambda chat: [{'data': chat, 'media_type': 'image/jpeg'}])
-        assert talk.glance() == [{'data': CHAT, 'media_type': 'image/jpeg'}]
+        monkeypatch.setattr(watch, 'look', lambda chat, still=None: [{'data': chat, 'still': still, 'media_type': 'image/jpeg'}])
+        assert talk.glance() == [{'data': CHAT, 'still': None, 'media_type': 'image/jpeg'}]
+
+    def test_over_a_film_someone_paused_the_glance_is_the_frame_it_stands_on(self, board, talk, monkeypatch):
+        # (Krem, 2026-12-31: paused, and asked about what was on the screen; she got a sheet of small cells)
+        monkeypatch.setattr(watch, 'look', lambda chat, still=None: still)
+        talk.place, talk.paused, talk.hold = 71.5, True, 'asked'
+        assert talk.glance() == 71.5
+        monkeypatch.setitem(cast._casts, CHAT, talk)     # a line typed in the room asks by the session
+        assert cast.still(CHAT) == 71.5 and cast.still('another-session') is None
+        talk.hold = 'tap'                                # the pause a question makes by itself is not that
+        assert talk.glance() is None
+        talk.paused, talk.hold = False, None
+        assert talk.glance() is None
 
 
 class TestTheBoardsOwnClock:
@@ -461,7 +473,7 @@ class TestTheBoardsOwnButtons:
         while time.time() < end and not buttons.log['said']:
             time.sleep(0.02)
         assert board.cleared > cleared, 'the film was playing: its sound is dropped at the board before the mic listens'
-        assert buttons.log['run'] == [('board', 'mic', 'listen', str(cast.LISTEN_S))]
+        assert buttons.log['run'] == [('board', 'mic', 'listen', cast.LISTEN)]
         assert buttons.log['said'] == [('board', 'who is that')] and buttons.paused and buttons.hold == 'tap'
         buttons.turn('start')
         assert not buttons.paused, 'the film waited only for the question'

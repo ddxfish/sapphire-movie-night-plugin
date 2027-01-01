@@ -7,9 +7,10 @@
 # time it starts at once. Two kinds per film: 't' (picture and sound redone)
 # and 'c' (the picture is H.264 already and is copied, only the sound redone).
 #
-# Copies live under the Game Room's library folder, which is never backed up,
-# and are the only large thing this plugin writes. The gear caps their total
-# size: the copy played longest ago goes first. One copy is made at a time.
+# Copies live in Sapphire's cache folder (eyes.cache_dir: out of backups and
+# folder syncs), and are the only large thing this plugin writes. The gear
+# caps their total size: unfinished copies go first, then the copy played
+# longest ago. One copy is made at a time.
 #
 # A copy that stopped before its end (it failed, Sapphire restarted, another
 # film took the one place) is KEPT: the part that exists is what someone may

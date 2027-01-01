@@ -113,6 +113,52 @@ def title_of(name):
     return s or stem
 
 
+# ── an episode of a show ─────────────────────────────────────────────────────
+# The shelf groups a TV source by show and season, and knows which episode comes next. What says it is the
+# file's own name ('Show.S01E02.Title.mkv', '1x02 Title.mkv') and the folders it sits in ('Show/Season 1/').
+
+_EP = re.compile(r'(?<![a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[ ._-]?e\d{1,3})*(?!\d)|(?<![a-z0-9])(\d{1,2})x(\d{2,3})(?!\d)', re.I)
+_SEASON_DIR = re.compile(r'^(?:season|series|staffel|s)[ ._-]*0*(\d{1,2})$', re.I)
+_SPECIALS = ('specials', 'extras', 'featurettes', 'bonus')
+_RELEASE = re.compile(r'(?<![a-z0-9])(2160p|1080p|1080i|720p|576p|480p|web|webrip|web-dl|webdl|bluray|blu-ray|brrip|bdrip|'
+                      r'dvdrip|dvd|hdtv|pdtv|x264|x265|h264|h265|h 264|h 265|hevc|avc|10bit|aac|ac3|dts|proper|repack|'
+                      r'remux|uhd|hdr|amzn|nf)(?![a-z0-9]).*$', re.I)
+
+
+def _spaced(text):
+    return re.sub(r'\s+', ' ', re.sub(r'[._]+', ' ', str(text or ''))).strip(' -')
+
+
+def episode_of(name, folder=''):
+    """Where a file sits in a show: {'show', 'season', 'episode', 'title'}, or None when neither its name nor
+    its folders say it is an episode. `folder` is its folder inside the source, '/' between the parts.
+    show: what the file's own name says before 'S01E02', else the folder it is under (not a 'Season 1'
+    folder); '' = the source itself is the show. season 0 = specials. episode None = not numbered: such a
+    file is one of the show (it sits in its folder) and is put in order by its name."""
+    stem = _spaced(Path(str(name)).stem)
+    parts = [p.strip() for p in str(folder or '').split('/') if p.strip()]
+    season_dir = next((int(m.group(1)) for m in map(_SEASON_DIR.match, parts) if m), None)
+    special = any(p.lower() in _SPECIALS for p in parts)
+    top = parts[0] if parts and not _SEASON_DIR.match(parts[0]) and parts[0].lower() not in _SPECIALS else ''
+    m = _EP.search(stem)
+    if not m and not top and season_dir is None and not special:
+        return None
+    said = _spaced(stem[:m.start()]) if m else ''
+    season = int(m.group(1) or m.group(3)) if m else (0 if special else season_dir if season_dir is not None else 1)
+    return {'show': said or _spaced(top), 'season': season,
+            'episode': int(m.group(2) or m.group(4)) if m else None,
+            'title': _spaced(_RELEASE.sub('', stem[m.end():])) if m else stem}
+
+
+def shown_title(name, folder=''):
+    """What a file is called on the shelf and to her: a film by title_of; an episode as its show, its number
+    and its own title, 'Some Show S01E02 The Long Night', with the release's words taken off."""
+    ep = episode_of(name, folder)
+    if not ep or ep['episode'] is None:
+        return title_of(name)
+    return ' '.join(x for x in (ep['show'], f"S{ep['season']:02d}E{ep['episode']:02d}", ep['title']) if x)
+
+
 # ── the shelf ────────────────────────────────────────────────────────────────
 
 class Local:
@@ -240,8 +286,8 @@ def walk(fs, folder, root, depth, out, opened=None):
             continue
         stem = Path(name).stem
         out.append({
-            'id': make_id(root, rel), 'source': root, 'name': name, 'title': title_of(name),
-            'folder': folder,
+            'id': make_id(root, rel), 'source': root, 'name': name, 'title': shown_title(name, folder),
+            'folder': folder, 'ep': episode_of(name, folder),
             'size': f['size'], 'mtime': f['mtime'], 'ext': ext,
             # True = a subtitle file beside it; None = not known yet (a track inside the file is found when it is opened)
             'subs': True if any(_sub_rank(stem, s) is not None for s in subs) else None,

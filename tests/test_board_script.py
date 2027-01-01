@@ -76,3 +76,23 @@ def test_a_media_key_does_not_play_a_film_that_is_on_a_board():
 def test_a_film_put_away_while_the_board_was_asked_comes_off_the_board():
     start = JS[JS.index('async function castStart('):JS.index('// The film comes off the board.')]
     assert "'DELETE'" in start
+
+
+# ── beside a plain chat (App View) ──────────────────────────────────────────
+
+def test_beside_a_plain_chat_the_board_never_asks_the_room_for_a_session():
+    """new-session writes a "sit down" pair into the chat: never into a plain chat."""
+    assert "if ((!st || !st.round) && !ctx.beside) st = await ctx.api(`play/${GAME}/new-session`" in JS
+    index = (Path(__file__).parent.parent / 'app' / 'index.js').read_text(encoding='utf-8')
+    assert "API + 'state?session='" in index and 'new-session' not in index.replace('a "sit down"', '')
+    assert "checkpoint: (args, leaving) => fetch(API + 'at'," in index
+    assert "if (G.ctx.checkpoint) { try { G.ctx.checkpoint(args, leaving); }" in body('checkpoint')
+
+
+def test_typed_lines_are_taken_only_in_the_chat_the_film_is_beside():
+    take = JS[JS.index('const take = (e) => {'):JS.index('e.stopImmediatePropagation();')]
+    assert "if (G.ctx.beside && (document.getElementById('chat-select')?.value || '') !== G.ctx.session()) return;" in take
+
+
+def test_the_host_is_told_when_a_film_is_on():
+    assert "G.ctx.film?.({ key: run.id, title: run.title });" in JS and "G?.ctx.film?.(null);" in body('teardown')

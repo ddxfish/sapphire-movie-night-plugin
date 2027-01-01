@@ -10,9 +10,11 @@
 # `src` is the film's path on this machine, or, for a film on a device (a NAS),
 # a call that gives the file to read (opened()).
 #
-# The film is only read. The one thing written is a small cache of subtitle
-# tracks already pulled out of a file (reading one means reading the whole
-# file once), under the Game Room's library folder, which is never backed up.
+# The film is only read. What is written: in Sapphire's cache folder
+# (cache_dir), what can be made again (the subtitle tracks pulled out of a
+# file, copies.py's copies, scratch sound); in the data folder (kept_dir),
+# what cannot be made again for free (a subtitle file a person gave, what
+# speech-to-text heard of a film).
 import contextlib
 import hashlib
 import io
@@ -32,6 +34,7 @@ EXACT_UNDER_S = 20.0        # cells closer together than this are decoded to the
 SHEET_BUDGET_S = 20.0       # a sheet that takes longer is sent with the cells it has
 MAX_DECODE = 900            # frames decoded at most to reach one exact moment
 MAX_SHEET_BYTES = 900_000   # core/perception.py drops a frame over 1.5M base64 chars
+FULL_W = 1920               # one frame "whole" (sheet with cell_w 0): the film's own width, at most this
 
 ABANDON_S = 180.0           # a sheet still being made after this long is given up on: the next one is not held back by it
 HDR = (16, 18)              # FFmpeg's numbers for the HDR transfer curves: PQ (HDR10, Dolby Vision) and HLG
@@ -42,10 +45,103 @@ _sheet = {'n': 0, 'since': None, 'told': 0.0}    # the sheet being made now: one
 
 
 def cache_dir():
+    """Sapphire's cache folder (out of backups and folder syncs), one folder per install: two Sapphires on one
+    computer share the cache folder, and the map of whose film a copy is (owners.json) is each install's own."""
     if CACHE is not None:
         return Path(CACHE)
     from core import paths
-    return paths.user('game-room', 'library', 'movie-night', 'cache')
+    return paths.cache('movie-night', hashlib.sha1(str(paths.data_base()).encode('utf-8')).hexdigest()[:12])
+
+
+KEPT = ('given', 'heard')    # kinds of kept file that are NOT cache: see kept_dir()
+
+
+def kept_dir():
+    """Where what cannot be made again for free is kept: the subtitle file a person gave for a film (the only
+    copy of it here) and what speech-to-text heard of a film with no subtitles (hours of listening). In the
+    data folder: Sapphire's cache folder is the OS's to clear at any time. Small files, and out of backups
+    with the rest of the Game Room's library."""
+    if CACHE is not None:
+        return Path(CACHE) / 'kept'
+    from core import paths
+    return paths.user('game-room', 'library', 'movie-night', 'kept')
+
+
+def _dir_of(kind):
+    return (kept_dir() if kind in KEPT else cache_dir()) / kind
+
+
+def drop_old_cache():
+    """The cache kept in the data folder before 0.14.0: copies of films, many GB, that rode every folder sync.
+    The copies and the read tracks are made again where they live now. What is KEPT is moved to kept_dir()
+    first: from the old folder, and from the cache folder (a build of 0.14.0 before its release wrote it
+    there, and removed the old folder whole). The old folder goes only when nothing of that is left in it;
+    a file that could not be moved stays where it is and is tried again at the next start."""
+    if CACHE is not None:
+        return
+    import shutil
+    from core import paths
+    old = paths.user('game-room', 'library', 'movie-night', 'cache')
+    moved = left = 0
+    for root in (cache_dir(), old):                     # the cache folder's are the newer ones: they win
+        for kind in KEPT:
+            src, dst = root / kind, kept_dir() / kind
+            if not src.is_dir() or src == dst:
+                continue
+            try:
+                dst.mkdir(parents=True, exist_ok=True)
+                names = [f for f in src.iterdir() if f.is_file() and f.suffix == '.json']
+            except OSError as e:
+                logger.warning(f"[MOVIE] kept files in {src} could not be moved: {e}")
+                left += 1
+                continue
+            for f in names:
+                try:
+                    if (dst / f.name).exists():
+                        f.unlink()                      # already kept (an earlier start, or the newer one)
+                    else:
+                        shutil.move(str(f), str(dst / f.name))
+                        moved += 1
+                except OSError as e:
+                    logger.warning(f"[MOVIE] a kept file could not be moved out of {src}: {e}")
+                    left += 1
+    if moved:
+        _carry_owners(old)
+        logger.info(f"[MOVIE] {moved} kept file(s) (given subtitles, what was heard) moved to {kept_dir()}")
+    if not old.is_dir() or old == cache_dir():
+        return
+    if not left:
+        shutil.rmtree(old, ignore_errors=True)
+        return
+    for child in old.iterdir():                         # the many GB still go; what could not be moved stays
+        if child.name in KEPT:
+            continue
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            try:
+                child.unlink()
+            except OSError:
+                pass
+
+
+def _carry_owners(old):
+    """Whose the moved files are (owners.json, forget_source): the old folder's notes, where this one has none."""
+    try:
+        was = json.loads((old / 'owners.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    if not isinstance(was, dict):
+        return
+    try:
+        with _own_lock:
+            owners = _owners()
+            new = {n: s for n, s in was.items() if n not in owners and isinstance(s, str)}
+            if new:
+                owners.update(new)
+                _owners_save(owners)
+    except OSError as e:
+        logger.info(f"[MOVIE] whose the moved files are could not be noted: {e}")
 
 
 def clock(sec):
@@ -392,7 +488,7 @@ def forget_source(sid, keys=()):
             continue
         for kind in ('subs', 'given', 'heard'):
             try:
-                (cache_dir() / kind / (n + '.json')).unlink()
+                (_dir_of(kind) / (n + '.json')).unlink()
                 gone += 1
             except OSError:
                 pass
@@ -402,7 +498,7 @@ def forget_source(sid, keys=()):
 
 
 def _kept_file(kind, key):
-    return cache_dir() / kind / (hashlib.sha1(str(key).encode('utf-8')).hexdigest()[:24] + '.json')
+    return _dir_of(kind) / (hashlib.sha1(str(key).encode('utf-8')).hexdigest()[:24] + '.json')
 
 
 def _kept(kind, key):
@@ -557,7 +653,8 @@ def sheet(src, times, cell_w=CELL_W, cols=None, quality=78):
     """One JPEG of the film at `times` (seconds), in order left to right then
     down, each cell stamped with its film time. Returns (jpeg bytes, the
     film times of the cells): fewer cells than asked when the file gave fewer
-    or the time ran out; (None, []) when it gave none."""
+    or the time ran out; (None, []) when it gave none. `cell_w` 0: each cell
+    as wide as the film itself (FULL_W at most), for one frame shown whole."""
     from PIL import Image, ImageDraw, ImageFont
     times = sorted(float(t) for t in times if t is not None and t >= 0)
     if not times:
@@ -589,8 +686,8 @@ def sheet(src, times, cell_w=CELL_W, cols=None, quality=78):
             if f is None:
                 continue
             if size is None:
-                h = max(2, round(cell_w * f.height / max(1, f.width) / 2) * 2)
-                size = (cell_w, h)
+                wide = int(cell_w) if cell_w else max(2, min(int(f.width), FULL_W) // 2 * 2)
+                size = (wide, max(2, round(wide * f.height / max(1, f.width) / 2) * 2))
             at = max(0.0, float(f.time) - zero) if f.time is not None else t
             if any(abs(have - at) < 0.5 for have, _ in cells):
                 continue                               # the same keyframe twice: one cell

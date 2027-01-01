@@ -5,9 +5,8 @@ machine or on a NAS, played in the app with her on the couch. She watches the fi
 itself: on her clock she is shown a sheet of frames of the stretch since her
 last line with its dialogue, and says what she'd say out loud.
 
-It needs a Sapphire with the `media` and `browser` route options and the
-ghost rail (2.18). The film is read with PyAV, which Sapphire's
-speech-to-text already brings: no `ffmpeg` program is needed.
+It needs Sapphire 2.18.5 or newer. The film is read with PyAV, which
+Sapphire's speech-to-text already brings: no `ffmpeg` program is needed.
 
 ## Adding films
 
@@ -19,6 +18,23 @@ Files are read in place: nothing is copied, moved or written. The ✕ on a
 source takes it off the shelf and leaves its films alone. What Sapphire kept
 for those films goes with it: their copies, subtitle files you added for
 them, the subtitle tracks she read and what she heard.
+
+### What a folder holds
+
+Every folder you add has a category: **Movies**, **TV**, **Sports**, **Home
+videos**, **Ambient** or **Other**. The picker guesses it from the folder's
+name (a folder called `TV Shows` is TV, one called `films` is Movies) and you
+can say otherwise before you add it, or later with the small menu on the
+folder's chip. The shelf's tabs are the categories you use: three folders of
+films are one **Movies** tab, however the folders are named. With one category
+in use there are no tabs at all.
+
+**TV** is grouped: a show is one row on the shelf and opens to its episodes by
+season, in the order they are watched. What says where a file sits is its own
+name (`Show.S01E02.Title.mkv`, `Show 1x02 Title.mkv`) or the folders it is in
+(`Show/Season 1/`); a `Specials` folder is listed last. When an episode's
+credits roll, **Next episode** is one click, on the film and on the shelf. A
+search lists episodes one by one.
 
 ### Films on a NAS
 
@@ -50,9 +66,7 @@ the next one runs (new films show within a minute or two). The folders a NAS
 keeps for itself (`#recycle`, `@eaDir`, `#snapshot`, `$RECYCLE.BIN`) are
 passed over.
 
-It needs a Sapphire newer than 2.18.2 (the one that has the files door for
-devices). On an older
-one + NAS says so. A Jellyfin library as a source is the next build.
+A Jellyfin library as a source is the next build.
 
 ## What plays
 
@@ -85,8 +99,10 @@ once it has got that far (a few minutes on a graphics card). A copy cannot be
 continued from the middle yet. For a long film it is worth opening it once
 before the evening and letting its copy finish.
 
-Copies are the one large thing this plugin writes. They live in
-`user/game-room/library/movie-night/cache/copies` (never in a backup), and
+Copies are the one large thing this plugin writes. They live in Sapphire's
+cache folder (`~/.cache/sapphire/movie-night/` on Linux,
+`%LOCALAPPDATA%\Sapphire\Cache\movie-night\` on Windows, `user/cache/movie-night/`
+in Docker: never in a backup), and
 the gear's **Room for copies** caps their total size (20 GB to start): past
 it, unfinished copies go first, then the copy played longest ago. How big one
 is:
@@ -119,11 +135,12 @@ seconds, F fullscreen, M mute, T talk.
 
 ## What she is shown, each time
 
-- **Her own turns** (every few minutes of film, the gear's two numbers): the
-  film's name, where it is and how long it runs, ONE picture (a sheet of six
-  frames spread over the stretch since her last line, each stamped with its
-  film time), and the dialogue since her last line with a time stamp a
-  minute.
+- **Her own turns** (every few minutes while the film plays: the min and max
+  gap in the sidebar's Cadence): the film's name, where it is and how long it
+  runs, ONE picture (a sheet of six frames spread over the stretch since her
+  last line, each stamped with its film time), and the dialogue since her
+  last line with a time stamp a minute. The sheet is made at the moment of
+  her turn, so a line that had to wait is about the film as it is then.
 - **A line you speak** (the talk button, or T) **or type**: the same sheet for
   the last stretch, your words, the film's name and place, and the dialogue
   she has not been shown yet. Every line of yours puts her own next turn off
@@ -131,16 +148,81 @@ seconds, F fullscreen, M mute, T talk.
   blind for as long as you kept talking: they all carry it. Unlike her own
   turns, the sheet of a line of yours is kept in the chat with that line
   (about 100 KB each, and the last few ride along on the next turns): an
-  evening of a hundred lines is some 10 MB of chat. The room's "send frames"
+  evening of a hundred lines is some 10 MB of chat. The room's "show screen"
   switch off sends your lines without one.
-- The room's "send frames" switch turns the pictures off for all three.
+- The room's "show screen" switch (Cadence) turns the pictures off for all
+  three.
 - **When you skip** to another place in the film, ahead or back, she is shown
   the film from where you landed: no lines or frames of what you skipped
   over. She is told you skipped (from where, to where), and her own next line
-  waits the shortest gap from the landing, so she takes the new place in
-  before she speaks.
+  waits a fresh gap from the landing, so she takes the new place in before
+  she speaks.
+
+## Beside your chat (App View)
+
+Movie Night also opens **beside a plain chat**: on the Chat page, the 🖥 App
+View button, Movie Night. The shelf and the player sit in the column next to
+the conversation, and the chat is her own (her main chat, with her whole day
+in it), not a separate session.
+
+- **Nothing of the game is written into that chat**: it is not marked a
+  game's, its model and tools are left alone, and there are no "sit down" or
+  end-note rows.
+- **While a film is on, what is said there is kept with the film.** Each of
+  those bubbles carries a small chip with the film's title: your lines, her
+  replies and her own lines on the film's clock. A reminder or another
+  machine's line that lands meanwhile is not the film's.
+- **When it is over she can fold it**: at the credits she is told she may
+  offer to, once you have talked it over. The film's messages then move to a
+  transcript chat named after it, and one note she writes herself takes
+  their place. Click the chip on any of its bubbles, or type
+  `/compact-activity`, to ask her. If nobody does, the night's
+  `/compact-daily` folds it.
+- **Her clock** is the same timer, armed for as long as a film is on, with
+  this game's Cadence settings (the Game Room's sidebar for Movie Night is
+  where they are set; a plain chat has no settings of its own for it). Every
+  turn in the chat starts her gap again, a reminder's too.
+- **Her tool for the player** (`movie_control`) is hers while a film is on,
+  with no tick to set.
+- **Every line you type while a film is on** carries a frame sheet, as in
+  the room: it costs tokens in a chat that also holds her day.
+- **A film left alone comes to rest.** Paused or finished, with nobody
+  playing it and nobody talking in the chat for 30 minutes, it is no longer
+  kept with the chat: what is said from then on is the plain chat's, with no
+  mark and no frames, her clock is gone and her film tool is put away. The
+  film stays where it is on its board, and pressing play takes it up again
+  as the same activity. (A tab left open on a finished film does not make
+  the next morning part of it.)
+- **Fullscreen** takes the chat off screen, so her lines show over the film
+  there. When her voice is off in this browser, the board says so.
+- Switch to another chat and the board opens again for that one; leave the
+  Chat page and the film stops (Continue brings it back). Close the tab and
+  the film is put away as it goes; a browser that died lets go by itself
+  within a minute and a half. A film on a board leaves it when the column
+  closes: beside a chat, the column is its only remote.
+- A private chat, a chat room and a game's own session keep no film.
 
 ## Tuning how she watches
+
+**How often she speaks, and what she sees** is the room's sidebar, under
+**Cadence**, for this game (or for one session):
+
+- **her turns**: on a timer, or none (she only answers you).
+- **min gap** and **max gap**: each of her own lines waits a random time
+  between the two, counted only while the film plays. 120 and 420 seconds to
+  start. An ambient session (a fireplace, a concert in the background) wants
+  something like 900 and 1800.
+- **show screen**: off, and she gets the dialogue only.
+- **frames/turn**: how many frames are on the sheet (six to start).
+- **frame size**: how wide each frame on the sheet is, in pixels (512 to
+  start). Larger reads small text on screen better and costs more tokens.
+
+The pill in the stage bar says when her next line comes ("her turn in 40s"),
+"waiting" while the film is paused, and counts her turns that failed.
+
+Until 0.12 the gaps and the frame count were in this game's own gear, and
+the gap counted seconds of film. What you had set there is moved to Cadence
+the first time 0.12 runs.
 
 Two boxes in the room's sidebar, under **Identity**, are hers to wear in
 Movie Night. Both come filled in; change either and it is yours (a dot marks
@@ -154,10 +236,13 @@ it, the arrow gives the shipped one back).
   the last thing she reads before she speaks, so it shapes a single line more
   than anything else: its length, whether it is a reaction or a remark.
 
-As shipped, both tell her not to recap: you are watching the same film. If she
-still retells the plot, the model is leaning on the dialogue it was just shown;
-shorten "what she is asked" further ("A few words. A reaction, never a
-summary.").
+As shipped they say little, so she sounds like herself: be yourself, don't
+retell the film (you are watching it too), a sentence or two, or three or four
+when there is something to talk about. And no spoilers: a model has read about
+most films, so both tell her to say nothing of what has not happened on screen
+yet. If she still retells the plot, the model is leaning on the dialogue it was
+just shown; shorten "what she is asked" further ("A few words. A reaction,
+never a summary.").
 
 ## Subtitles, and her ears
 
@@ -210,26 +295,43 @@ Turning subtitles off in the player's own menu hides them from you only.
 
 ## Her part
 
-- **Her own lines.** Her clock counts seconds of film that actually played.
-  When a random stretch between the gear's two numbers has gone by (two to
-  seven minutes to start) she gets one picture, a sheet of frames spread over
-  the stretch since her last line, each with its film time, and the dialogue
-  of that stretch, so she follows the whole film and not a window of it. The
-  gear sets how many frames (six to start, 0 for none). A stretch with more
-  talk than fits loses its earliest lines and says so. The stage bar shows
-  about how long until her next line.
-- **Silence by construction.** Paused, at the shelf, with the tab closed or
-  the film stalled, no film goes by, so she has no turn. Nothing holds her
-  clock back, because nothing runs it but the film.
-- **Her clock is the film's.** In the room's sidebar this game's Cadence reads "per event". Leave it there: set
-  to a timer she would speak with nothing playing, so the server does nothing then and the board says why.
+- **Her own lines.** Her clock is the room's timer (Cadence, above), and it
+  runs only while the film plays. When it runs out (two to seven minutes to
+  start) she gets one picture, a sheet of frames spread over the stretch
+  since her last line, each with its film time, and the dialogue of that
+  stretch, so she follows the whole film and not a window of it. A stretch
+  with more talk than fits loses its earliest lines and says so. The room's
+  pill shows how long until her next line.
+- **Silence when nothing plays.** Paused, at the shelf, or with the film
+  stalled, her clock is held where it is, and it goes on from there when the
+  film does (half a minute at least, so she does not speak the instant you
+  press play). With the tab closed the room's clock is gone with it. While
+  you hold T her line waits too.
+- **A turn that fails** (a model that is down, a chat longer than the model
+  can hold) says so over the film, and its lines are shown to her again next
+  time: only a turn that ran counts as read. The room asks less often while
+  they keep failing.
 - **Just ask her.** Every message you send in the chat carries the film's
   name, where it is and the lines since her last line, so "what are we
   watching?" has an answer. On the shelf she is told no film is playing.
+- **The chat over the film.** 💬 in the top bar opens the chat on the right of
+  the picture. While a film plays it is the lines only, with no panel behind
+  them, and a click between them goes to the film (its volume and bar are
+  under there). Drag the two-line grip on its left edge to make it wider or
+  narrower; a double click on the grip gives the usual width back.
 - **Hold to talk.** Hold **T** or the 🎤 and speak. Your words go to her with
   the frames of the last stretch, and her clock starts again once she has
   answered. If she was mid-line, your words (spoken or typed) wait their turn
   in the chat's own queue and go when she is done, in the order you sent them.
+- **What a film cost.** About 45 seconds into the credits a line says what
+  the film used in tokens: input (new, and read from the provider's cache)
+  and output, over how many of her replies. It stays on the shelf under the
+  list. Multiply by your provider's three prices for the cost. It is a best
+  effort: it counts her replies in this session since the film was first
+  started here, and a provider that sends no usage is said, not guessed.
+- **Pause and point.** Pause the film, then ask (typed or spoken): she gets
+  the one frame the film stands on, whole (up to 1920 wide), not the sheet of
+  small frames. For "who is that?" and "what does that sign say?".
 - **Her voice.** The 🔊 at the top right of the film is the room's own voice
   switch. It starts off in a browser that has never turned it on, and then
   her lines only show as words. The film ducks under her voice (the gear:
@@ -242,16 +344,14 @@ Turning subtitles off in the player's own menu hides them from you only.
   page: it means nothing outside a film, and the tick is its one way in, for
   that session. A skip she makes is told to her as her own. While the film is
   paused she is shown nothing and says nothing of her own, so it stays paused
-  until one of you presses play. Needs a Game Room that knows the tick
-  (Sapphire 2.18.4); on an older one the tick is simply not there.
+  until one of you presses play.
 - **A turn that failed** is said over the film, and the stretch she missed is
   shown to her again: after 30 seconds of film, then less and less often
   while it keeps failing. After three in a row the board says what usually
   cures it. The one that used to end an evening is a model loaded with a
-  smaller context than Sapphire's **Context Limit** (Settings > LLM). A
-  Sapphire newer than 2.18.2 reads the real size from the server's refusal,
-  sends that turn again smaller and carries on; on an older one, set the
-  limit to what the model's server really loaded, before the film.
+  smaller context than Sapphire's **Context Limit** (Settings > LLM).
+  Sapphire reads the real size from the server's refusal, sends that turn
+  again smaller and carries on.
 - **Room for the film in her head.** Her own turns keep no picture in the
   chat: each sheet is seen once. The chat grows by the dialogue, about 150
   tokens a film minute, so two hours is about 20,000 tokens, plus what the
@@ -311,9 +411,11 @@ said at it lands where it always did.
 
 **Talking to her there.** Tap **Talk**. The film pauses, "listening..." shows
 across its foot, and the board's own microphone listens until you stop
-talking. What you said goes to her in the film's session, with the frames of
-the last stretch (a glance: nothing of it is kept in the chat) and the film's
-lines. The film waits only for your question: it goes on as her turn begins,
+talking, for as long as that board's **Longest question** allows (System >
+Devices, 30 seconds unless you changed it). What you said goes to her in the
+film's session, with the frames of the last stretch (a glance: nothing of it
+is kept in the chat) and the film's lines. If you had paused the film
+yourself first, she gets the frame it stands on, whole. The film waits only for your question: it goes on as her turn begins,
 and her answer comes over the film's sound like her own lines do. Say "pause
 it" and she pauses it with her tool (tick **include movie tools**), and it
 stays paused; paused, the board says her answer by itself. A tap and no
@@ -328,7 +430,6 @@ The routes behind it: `cast` (`POST` with `session`, `device`, `id`, `t`;
 `DELETE` with `session`; `GET` lists the boards and what is on one) and
 `cast/do` (`action`, `to`, `level`: the remote). Known, and not solved:
 
-- A Sapphire before 2.18.4 cannot lend a board to a film: no 📺 there.
 - A board on firmware before 1.1.0 has no buttons: a tap on the middle of the
   picture talks, its light shows her as talking for the whole film, its wake
   word reads the film's sound as her speaking, and a film's last picture
@@ -358,7 +459,8 @@ eyes.py                          inside a file (PyAV): what it is, the frame she
 ears.py                          a film with no subtitles: its sound through speech-to-text, kept as cues
 copies.py                        the copies a browser can play: one job, the cache, the cap
 convert.py                       makes one copy (a program of its own, PyAV, HLS; opens a film on a device by itself)
-watch.py                         her part: the beat, her clock, what she is shown, a person's turn, what she asks of the player
+watch.py                         her part: the beat, the hold on her clock, what she is shown at her turn, a person's turn, what she asks of the player; beside a plain chat: the activity and her clock
+app/index.js                     the board in App View, beside a plain chat (the Game Room's app/beside.js gives it the room's ctx)
 cast.py                          the film on a board's glass with its sound: the server as the player, her voice mixed in, tap to talk
 tools/movie_tools.py             `movie_control`, her one tool (hidden; the session's tick brings it)
 routes/files.py                  the board's doors
@@ -379,7 +481,9 @@ PYTHONPATH=<sapphire root> python -m pytest tests -c /dev/null --rootdir=. --con
 
 ## What it needs
 
-Sapphire 2.18.3 or newer, with the Game Room on. Films on a NAS: the Network
+Sapphire 2.18.5 or newer (her clock is the Game Room's timer, which asks
+this plugin what she sees at her turn; beside a chat, what is said is kept with the film by
+core's activities), with the Game Room on. Films on a NAS: the Network
 shares plugin, which comes with Sapphire. Nothing is downloaded when it runs: no posters, no
 film database, no subtitles from the net.
 
@@ -387,13 +491,16 @@ film database, no subtitles from the net.
 
 | What | From | License |
 |---|---|---|
-| av (PyAV) | PyPI, installed by pip (Settings > Plugins offers it) | BSD-3 (PyAV itself); its PyPI wheels bundle a build of FFmpeg with GPL parts (x264, x265). Fetched by pip, never shipped here |
+| av (PyAV) | PyPI, installed by pip (Settings > Plugins offers it; Sapphire's speech-to-text brings it already) | BSD-3 (PyAV itself). Its PyPI wheels bundle FFmpeg (LGPL-3.0+) linked with x264 and x265 (GPL-2.0+), so the wheel as a whole is GPL. Fetched by pip, never shipped here |
 | hls.js 1.7.5, light build (`app/hls.light.min.js`) | shipped in this plugin, unchanged | Apache-2.0 (`app/hls.LICENSE.txt`) |
-| Pillow, numpy, psutil | already part of Sapphire | HPND / BSD-3 / BSD-3 |
+| Pillow, numpy, psutil, FastAPI | already part of Sapphire | MIT-CMU / BSD-3 (and others, see numpy) / BSD-3 / MIT |
 
 Film files, subtitle files and what speech-to-text makes of a film's sound
-are yours and stay on the Sapphire machine (`user/game-room/library/movie-night/`).
-This plugin ships no film and fetches none.
+are yours and stay on the Sapphire machine. A subtitle file you add for a
+film and what was heard of one are kept in the data folder
+(`user/game-room/library/movie-night/kept/`): they are not cache. Copies and
+the subtitle tracks read out of a file are, and live in Sapphire's cache
+folder. This plugin ships no film and fetches none.
 
 ## License
 

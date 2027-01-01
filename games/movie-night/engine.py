@@ -5,21 +5,12 @@
 # where you are in which film so the shelf can offer to continue.
 #
 # She has no seat. Her part is watch.py: the board reports where the film is,
-# and the server shows her the film and pokes the room's clock (the manifest
-# declares event mode: she has no timer of the room's that could run with
-# nothing playing). Where the films are is sources.py, not a setting here.
+# and her own lines come on the room's timer (the manifest declares it, and
+# its range: the sidebar's Cadence), which watch.py holds while nothing plays.
+# How many frames she is shown is the room's too. Where the films are is
+# sources.py, not a setting here.
 
 SETTINGS = [
-    {"key": "gap_min", "label": "Her own lines: at least this far apart (seconds of film)", "type": "number",
-     "min": 20, "max": 3600, "step": 10, "tab": "Her", "default": 120,
-     "help": "She speaks on her own after a random stretch of film between this and the next number. "
-             "Only film that actually played counts: paused, she waits."},
-    {"key": "gap_max", "label": "...and at most this far apart", "type": "number",
-     "min": 20, "max": 7200, "step": 10, "tab": "Her", "default": 420},
-    {"key": "cells", "label": "Frames on the sheet she is shown", "type": "number",
-     "min": 0, "max": 12, "step": 1, "tab": "Her", "default": 6,
-     "help": "Each of her lines comes with ONE picture: this many frames of the film, spread over the "
-             "stretch since her last line, each with its film time. 0 = no picture, the dialogue only."},
     {"key": "listen", "label": "A film with no subtitles", "type": "select", "tab": "Her", "default": "local",
      "options": [{"value": "local", "label": "she listens, with speech-to-text on this machine"},
                  {"value": "any", "label": "she listens, with whatever speech-to-text is set (may be a paid service)"},
@@ -31,8 +22,9 @@ SETTINGS = [
     {"key": "cache_gb", "label": "Room for copies (GB)", "type": "number",
      "min": 2, "max": 4000, "step": 1, "tab": "Copies", "default": 20,
      "help": "A film your browser can't play as it is gets a copy made that it can, kept for next time on the "
-             "Sapphire machine (never in a backup). When the copies together pass this size, the one played "
-             "longest ago is removed. A two-hour film is about 4 to 7 GB."},
+             "Sapphire machine (never in a backup). When the copies together pass this size, unfinished copies "
+             "are removed first, then the one played longest ago. A copy of a two-hour film is 2 to 9 GB when "
+             "the picture is redone, and as big as the film when only the sound is."},
     {"key": "duck", "label": "Film volume while she speaks (%)", "type": "range", "min": 0, "max": 100,
      "step": 5, "tab": "Her", "default": 30,
      "help": "The film's volume while her voice plays and while you hold the talk button, as a share of "
@@ -74,7 +66,8 @@ def apply_action(state, who, action, args):
 
 
 def _watching(args):
-    """Where you are: {id, title, t, dur, done}; None when no film is named."""
+    """Where you are: {id, title, t, dur, done}; None when no film is named. `began` (the board's clock, ms)
+    is when this film was first started in this session: its token report at the credits counts from there."""
     a = args if isinstance(args, dict) else {}
     vid = str(a.get("id") or "")[:2000]
     if not vid:
@@ -84,8 +77,15 @@ def _watching(args):
         dur = max(0.0, float(a.get("dur") or 0))
     except (TypeError, ValueError):
         raise IllegalActionShim("where you are must be a number of seconds")
-    return {"id": vid, "title": str(a.get("title") or "")[:200], "t": t, "dur": dur,
-            "done": bool(a.get("done"))}
+    out = {"id": vid, "title": str(a.get("title") or "")[:200], "t": t, "dur": dur,
+           "done": bool(a.get("done"))}
+    try:
+        began = float(a.get("began") or 0)
+    except (TypeError, ValueError):
+        began = 0
+    if 0 < began < 1e14:
+        out["began"] = began
+    return out
 
 
 class IllegalActionShim(Exception):

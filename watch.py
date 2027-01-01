@@ -4,26 +4,27 @@
 # few seconds while a film is on the stage). Everything she gets is made
 # here, from the file itself:
 #
-#   her own turns    Her clock counts seconds of film actually WATCHED. When
-#                    it runs out she is shown one sheet of frames spread over
-#                    the stretch since her last line, with the dialogue of
-#                    that stretch (core/perception.py), and the room's clock
-#                    is poked (core/cadence.py, event mode). No beat, no
-#                    turn: a closed tab, a paused film and the shelf are
-#                    silence by construction, with nothing to hold back.
+#   her own turns    Her clock is the room's own timer (core/cadence.py: the
+#                    min and max gap in the sidebar's Cadence). This module
+#                    HOLDS it while no film is going by (paused, the shelf,
+#                    the person talking, a stall) and lets it run while one
+#                    is. When it runs out core ASKS showing(): one sheet of
+#                    frames spread over the stretch since her last line,
+#                    with the dialogue of that stretch, made at that moment
+#                    (core/perception.py source). A closed tab is silence:
+#                    the room's clock is gone with it.
 #   a typed turn     ghost(): the film, where it is, and the lines since her
 #                    last line ride the ghost rail of every turn a person
 #                    sends on the session.
 #   a spoken turn    look(): the same sheet, for the board to send with the
 #                    person's words.
 #
-# What became of a showing is read from the room's own clock (its count of her
-# turns, whether the moment is still pending), never guessed from a timer.
+# What became of a showing is TOLD by core (the showing's `done`): only a turn
+# that ran has read the film up to there. There is no clock in this module.
 # Nothing is kept on disk here: a restart forgets what she had read, and she
 # picks up from the last minute and a half.
 import base64
 import logging
-import random
 import threading
 import time
 
@@ -35,6 +36,7 @@ import sources
 logger = logging.getLogger(__name__)
 
 GAME = 'movie-night'
+PLUGIN = 'game-movie-night'
 HEAD = 'Movie Night: watching "'    # how a cue of ours is known (the ghost says nothing on those turns)
 WINDOW_S = 90               # the dialogue she gets when there is no "since her last line" (the first turn, a jump back)
 SPAN_S = 900                # the furthest back one showing reaches
@@ -42,16 +44,13 @@ JUMP_BACK_S = 5             # a move back by more than this is the person's, not
 TEXT_CAP = 3800             # core/perception.py MAX_TEXT is 4000
 GHOST_CAP = 1600            # the lines a typed turn carries
 BEAT_STALE_S = 20           # a film whose board has not been heard from for this long is not "playing"
-RETRY_S = 30                # a showing whose turn failed is shown again after this much more film,
-RETRY_MAX_S = 480           # ...twice as much after each failure in a row, up to this
-STUCK_AFTER = 3             # this many failures in a row and the board says so, once
-STUCK = ("Her turns on this film keep failing (the reason is in the room's own message each time). "
-         "If it says the chat is longer than the model can hold: lower Context Limit in Settings > LLM "
-         "to what the model's server really loaded. She is asked again by herself, less and less often.")
+STALL_S = 4                 # a film whose place stands still for a beat this long is not going by
+HOLDER = 'movie-night'      # our name on the hold of her clock (core/cadence.py: a lease per holder)
+CREDIT_TRIES = 2            # the credits' line is asked for this many times when her turn on it fails
 SUBS_RETRY_S = 90           # subtitles that could not be read (a NAS in a bad moment) are tried again after this long
-REFRESH_S = 30              # a showing still waiting for its turn is made fresh this often
 IDLE_S = 12 * 3600          # a session not heard from for this long is forgotten
 MAX_SHEET_BYTES = 1_000_000 # core/perception.py drops a frame over 1.5M base64 chars, without a word
+STILL_QUALITY = 88          # the one whole frame of a paused film (look): eyes.sheet steps it down when the file would be too big
 
 _lock = threading.Lock()
 _watch = {}                 # (person, chat) -> what is on that session's screen
@@ -76,16 +75,6 @@ def _cfg():
         return gc.game_settings(GAME) or {}
     except Exception:
         return {}
-
-
-def _gap_min(cfg):
-    return max(20.0, float(cfg.get('gap_min') or 120))
-
-
-def _gap(cfg):
-    lo = _gap_min(cfg)
-    hi = max(lo, float(cfg.get('gap_max') or 420))
-    return random.uniform(lo, hi)
 
 
 # ── the subtitles of a film ──────────────────────────────────────────────────
@@ -334,17 +323,23 @@ def _sheet_times(w, n):
     return [lo + (t - lo) * (i + 1) / n for i in range(n)]
 
 
-def _frames(w, cfg):
-    n = int(cfg.get('cells') or 0)
+def _frames(w, n, cell_w=None):
+    """([the sheet], the film times of its cells): `n` frames of the stretch since her last line, each
+    `cell_w` px wide. Both are the room's (Cadence: "frames/turn", "frame size"); 0 frames = no picture."""
+    try:
+        n = int(n or 0)
+        cell_w = max(160, min(int(cell_w or eyes.CELL_W), 1280))
+    except (TypeError, ValueError):
+        n, cell_w = 0, eyes.CELL_W
     if n <= 0:
         return [], []
-    jpg, got = eyes.sheet_safely(w['film']['src'], _sheet_times(w, n))
+    jpg, got = eyes.sheet_safely(w['film']['src'], _sheet_times(w, n), cell_w=cell_w)
     if not jpg or len(jpg) > MAX_SHEET_BYTES:
         return [], []
     return [{'data': base64.b64encode(jpg).decode('ascii'), 'media_type': 'image/jpeg'}], got
 
 
-def _scene(w, got, cfg, chat=None):
+def _scene(w, got, chat=None):
     """The words she is shown with a sheet whose cells are at film times `got`."""
     head = _head(w)
     pic = ''
@@ -352,9 +347,16 @@ def _scene(w, got, cfg, chat=None):
         pic = (f'\n[The picture: {len(got)} frame{"s" if len(got) != 1 else ""} of the film, in order left to right '
                f'then down, from {eyes.clock(got[0])} to {eyes.clock(got[-1])}; each has its film time on it.]')
     cues, state = said_of(chat, w['film'])
+    tail = ''
+    if w.get('ended') and w.get('beside'):
+        try:                                            # beside her own chat: the film's record can be folded by her
+            from core import activity
+            tail = '\n(' + activity.end_ask(PLUGIN) + ')'
+        except Exception:
+            tail = ''
     said = dialogue(cues, state, w.get('t') or 0, w.get('mark', -1.0), w.get('floor', -1.0),
-                    TEXT_CAP - len(head) - len(pic) - 120)
-    return (head + pic + '\n' + said)[:TEXT_CAP]
+                    TEXT_CAP - len(head) - len(pic) - len(tail) - 120)
+    return (head + pic + '\n' + said)[:TEXT_CAP - len(tail)] + tail
 
 
 # ── her hand on the player ───────────────────────────────────────────────────
@@ -513,25 +515,47 @@ def control(chat, action, to=None, level=None, wait=DO_WAIT_S, sleep=time.sleep,
     return f'{did}. The film is at {now_at}.', True
 
 
-def _fresh(vid=None):
+def _fresh(vid=None, beside=False):
+    now = _now()
     return {'vid': vid, 'film': None, 't': 0.0, 'dur': 0.0, 'paused': True, 'ended': False, 'wall': None, 'jump': None,
-            'playing': False, 'played': 0.0, 'gap': None, 'mark': -1.0, 'floor': -1.0, 'sent': None,
-            'last_at': None, 'credits': False, 'busy': False, 'fails': 0, 'board': None, 'seen': _now()}
+            'playing': False, 'mark': -1.0, 'floor': -1.0, 'credits': False, 'tries': 0, 'board': None,
+            'seen': now, 'beside': bool(beside), 'live_at': now, 'talk': 0.0, 'rest': False}
 
 
-def _spawn(fn):
-    """A showing is made off the beat that asked for it: a sheet can take
-    many seconds, and a beat that waits for it stops her clock meanwhile
-    (the board sends one at a time). Tests run it in place."""
-    threading.Thread(target=fn, daemon=True, name='movie-show').start()
-
-
-def _status(chat):
+def _clock(chat, flowing, again=False, credits=False):
+    """Her clock is the room's timer (core/cadence.py), and this is all that is done to it. It is HELD
+    while no film is going by: a lease renewed on every beat, so a board that died lets go by itself.
+    `again`: a new film, or another place in it: a fresh gap from here. `credits`: the film ended, a
+    moment that comes through a held clock. Returns (the clock as it is now, for the room's pill, or
+    None when no room keeps it; whether the credits' moment was taken)."""
     try:
         from core import cadence
-        return cadence.status(chat) or {}
-    except Exception:
-        return {}
+        st = cadence.hold(chat, not flowing, owner=HOLDER)
+        if again:
+            st = cadence.touch(chat) or st
+        poked = cadence.poke(chat, force=True) if credits else None
+        return (poked or st), bool(poked)
+    except Exception as e:
+        logger.info(f"[MOVIE] {_label(chat)}: her clock was not reached: {e}")
+        return None, False
+
+
+_heard = False              # is showing() registered with core as a source (listen). None: not to be tried again
+
+
+def listen(on=True):
+    """Core asks showing() what she sees at each of her own turns (core/perception.py source). On when
+    the plugin loads (daemon.py) and again on a beat, off when it unloads. Off is for good: a beat that
+    lands while this module is on its way out (a cast's own player still beats) does not put it back,
+    where it would answer for every film of the module loaded after it."""
+    global _heard
+    try:
+        from core import perception
+        perception.source(showing if on else None, was=None if on else showing)
+        _heard = True if on else None
+    except Exception as e:                              # a Sapphire from before 2026-12-31 has no source to register
+        _heard = None                                   # (tried: said once, not on every beat)
+        logger.warning(f"[MOVIE] her own lines are off: this Sapphire cannot ask a film what she sees ({e}). Update Sapphire.")
 
 
 def _prune(now):
@@ -541,25 +565,64 @@ def _prune(now):
             _watch.pop(k, None)
 
 
+_gates = {}                 # chat key -> the lock a beat of that chat is handled under
+
+
+def _gate_of(k):
+    with _lock:
+        if len(_gates) > 64:
+            for old in [g for g, lock in _gates.items() if g != k and g not in _watch and not lock.locked()]:
+                _gates.pop(old, None)
+        return _gates.setdefault(k, threading.Lock())
+
+
+def let_go():
+    """The plugin is unloading (daemon.py stop): no clock of ours stays armed and no film stays "on"
+    beside a chat. Left as they were, her clock came due within its lease with nothing to ask what she
+    sees, and she spoke a "nothing new on the table" line into the chat."""
+    _armed.clear()
+    try:
+        from core import activity, cadence
+        cadence.disarm_all(HOLDER)
+        activity.end_all(PLUGIN)
+    except Exception as e:
+        logger.info(f"[MOVIE] unloading: a clock or a film's record was not let go ({e})")
+
+
 def beat(chat, body):
     """The board's word on where the film is: {id, t, dur, paused, ended};
-    no id = the shelf. Returns what the board shows: {ok, subs, next_in},
-    and `mode` when the room's clock is not the kind this game runs on."""
+    no id = the shelf. Returns what the board shows: {ok, subs}, her clock
+    as it is now (`clock`, when a room keeps one), what was asked of its
+    player and not yet done, and `rest` when a film beside a chat is no
+    longer kept with it. One beat of a chat at a time: a film's beat still
+    being handled when the shelf's came put the closed film's record and
+    her clock back on."""
+    with _gate_of(_key(chat)):
+        return _beat(chat, body)
+
+
+def _beat(chat, body):
     body = body if isinstance(body, dict) else {}
     vid = str(body.get('id') or '')[:2000]
     board = str(body.get('board') or '')[:40]
     now = _now()
     k = _key(chat)
+    if _heard is False:
+        listen()
+    if not _carried:
+        carry_over()
     try:
         n = int(body.get('n') or 0)                     # the board's own count of its beats, rising
     except (TypeError, ValueError):
         n = 0
+    new = False
+    beside = _beside(chat)
     with _lock:
         _prune(now)
         w = _watch.get(k)
         # One board has the film. A second one on the same session (a phone opened to read the chat, a
         # second tab) is not listened to while the first still beats: its "I am on the shelf" would end
-        # the film for her, and two places in one film would leave her clock counting neither.
+        # the film for her, and two places in one film would leave her clock held by one and run by the other.
         if (w and w['vid'] and board and w.get('board') and board != w['board']
                 and now - w['seen'] < BEAT_STALE_S):
             return {'ok': True, 'other': True}
@@ -572,9 +635,10 @@ def beat(chat, body):
             marks = dict((w or {}).get('marks') or {})
             if w and w['vid']:
                 marks[w['vid']] = w['mark']             # a way back to a film: she has read it up to there
-            w = _watch[k] = _fresh(vid or None)
+            w = _watch[k] = _fresh(vid or None, beside)
             w['marks'] = marks
             w['mark'] = marks.get(vid, -1.0)
+            new = bool(vid)
             if was:
                 w['board'], w['ns'] = was.get('board'), dict(was.get('ns') or {})
                 w['don'] = was.get('don')               # the count of things asked of the player goes on: its board keeps the highest it did
@@ -593,8 +657,13 @@ def beat(chat, body):
         if body.get('own'):
             w['wall'] = None                            # the board moved the place itself (its player was rebuilt): no skip
         _did(w, body.get('did'), now)
+        w['beside'] = beside
     if not vid:
-        return {'ok': True}
+        if beside:
+            _put_away(chat)                             # beside a plain chat: the film's record and her clock end with it
+            return {'ok': True}
+        st, _poked = _clock(chat, False)                # the shelf: nothing is going by
+        return {'ok': True, 'clock': st} if st else {'ok': True}
     if w['film'] is None:
         film = sources.resolve(vid)
         if not film:
@@ -607,178 +676,262 @@ def beat(chat, body):
         return ({'error': 'where the film is must be a number of seconds'}, 400)
     ended, paused = bool(body.get('ended')), bool(body.get('paused'))
     playing = not paused and not ended
-    st = _status(chat)
-    # Her clock is the room's, in event mode: the only kind with no timer of its
-    # own. Armed any other way (the room's Cadence set to a timer) it would run
-    # with nothing playing and count its own turns as ours: nothing is done then.
-    here = bool(st.get('armed')) and st.get('mode') == 'event'
-    cfg_now = _cfg()
+    flowing, jumped, credits = playing, False, False
+    rest = False
+    if beside:
+        # A film is kept with the chat while it is being watched or talked over, not for as long as its
+        # board is open: a tab left on a paused or finished film marked the whole next day as the film's.
+        with _lock:
+            if playing or new:
+                w['live_at'] = now
+            rest = not playing and now - max(w.get('live_at') or 0.0, w.get('talk') or 0.0) > REST_S
+            rested, w['rest'] = w.get('rest'), rest
+        if not rest:
+            _keep_beside(chat, vid, w['film'], board)   # before her clock is touched: it is armed here
+        elif not rested:
+            _put_away(chat)
+            logger.info(f"[MOVIE] {_label(chat)}: the film has rested for {int(REST_S // 60)} minutes: it is no longer "
+                        f"kept with the chat (playing it takes it up again)")
     with _lock:
         if w['wall'] is not None:
             dt, moved = now - w['wall'], t - w['t']
-            if w['playing'] and playing and 0 <= dt <= 15 and 0 < moved <= dt * 2 + 1:
-                if here and not st.get('paused'):
-                    w['played'] += moved                # the film that went by: not a jump, a stall, a pause, or her ⏸
+            going = w['playing'] and playing
+            if going and 0 <= dt <= 15 and 0 < moved <= dt * 2 + 1:
+                flowing = dt < STALL_S or moved >= dt * 0.2      # the film went by (a crawl is a stall)
             elif moved > dt + 15 or moved < -JUMP_BACK_S:
                 # The person moved to another place in the film (Krem, 2026-12-29). She is shown the film
                 # from where it LANDED, pictures and lines both: nothing of what was skipped over, and
                 # nothing of the stretch behind the landing that nobody watched. Her own clock starts
-                # again there, the shortest gap: she takes the new place in before she speaks, and does
-                # not comment on a scene three seconds after it was landed in. And she is told.
+                # again there (_clock): she takes the new place in before she speaks, and does not
+                # comment on a scene three seconds after it was landed in. And she is told.
                 w['jump'] = ((w['jump'][0] if w.get('jump') else w['t']), t)   # two skips before she is told: one move
                 w['jumps'] = w.get('jumps', 0) + 1
                 w['jump_by'] = 'her' if now - (w.get('her_seek') or -99.0) < HER_SEEK_S else None
                 w['her_seek'] = None
                 w['floor'] = t
                 w['mark'] = min(w['mark'], t) if w['mark'] >= 0 else w['mark']
-                w['played'], w['gap'] = 0.0, _gap_min(cfg_now)
-                if w['sent']:
-                    w['sent']['wall'] = 0.0             # a showing still waiting for its turn is of the old place: made anew at once
+                jumped = True
+            elif going and dt >= STALL_S and moved < dt * 0.2:
+                flowing = False                         # its place stands still: a stall, nothing to speak of meanwhile
         w.update(t=t, dur=dur, paused=paused, ended=ended, playing=playing, wall=now)
         if not ended:
-            w['credits'] = False
+            w['credits'], w['tries'] = False, 0
+        elif not w['credits']:
+            credits = w['credits'] = True               # the credits roll: her moment, once
+    st, poked = (None, False) if rest else _clock(chat, flowing, again=new or jumped, credits=credits)
+    if credits and not poked:
+        w['credits'] = False                            # no room keeps her clock: asked again on the next beat
     _cues_now, subs = said_of(chat, w['film'])
     if subs == 'heard' and playing:
         # a little ahead of the film, a stretch at a time, off this beat
         ears.follow(w['film'], t, dur, gate=_gate(chat), floor=w.get('floor', -1.0))
-    out = {'ok': True, 'subs': subs, 'next_in': None}
+    out = {'ok': True, 'subs': subs}
+    if rest:
+        out['rest'] = True                              # the board lets go too: its own hold, the typed lines' frames
+    if st:
+        out['clock'] = st                               # her clock as it is now: the room's pill, at once
     with _lock:
         waiting = [dict(c) for c in w.get('do') or [] if not c.get('done')]
     if waiting:
         out['do'] = waiting                             # asked of the player and not yet done (the bus word was missed)
     if subs in ('none', 'pictures'):
         out['deaf'] = cannot_listen(chat)               # why her ears are no help either: the board says it
-    if st.get('armed') and not here:
-        out['mode'] = st.get('mode')
-        return out
-    if not here:
-        return out                                      # the room is not keeping her clock: she is not here
-    cfg = _cfg()
-    with _lock:
-        if w['gap'] is None:
-            w['gap'] = _gap(cfg)
-        _settle(w, st, cfg)
-        free = not w['busy'] and not st.get('running')
-        due = (free and not w['sent'] and not st.get('paused')
-               and ((ended and not w['credits']) or (playing and w['played'] >= w['gap'])))
-        # a showing still waiting for its turn (the chat was busy, her ⏸ is on): kept fresh, so
-        # the turn that comes is about the film as it is then, not as it was
-        again = (free and bool(w['sent']) and playing and bool(st.get('pending'))
-                 and now - w['sent']['wall'] >= REFRESH_S)
-        if due or again:
-            w['busy'] = True
-        stuck = w['fails'] >= STUCK_AFTER
-    if due or again:
-        def show():
-            try:
-                if _show(chat, k, w, cfg, st, poke=due) and due and ended:
-                    w['credits'] = True
-            except Exception as e:
-                logger.warning(f"[MOVIE] {_label(chat)}: a showing could not be made: {e}")
-            finally:
-                w['busy'] = False
-        try:
-            _spawn(show)
-        except RuntimeError:                            # no thread to be had: the next beat asks again
-            w['busy'] = False
-    if playing and not st.get('paused'):
-        out['next_in'] = 0 if (w['sent'] or w['busy']) else max(0, round(w['gap'] - w['played']))
-    if stuck:
-        out['stuck'] = STUCK
     return out
 
 
-def _chat_busy(chat):
-    """A person's turn is in flight on the session: her own line waits for it."""
-    try:
-        from core.api_fastapi import get_system
-        return bool(get_system().llm_chat.session_manager.is_streaming(chat))
-    except Exception:
-        return False
+# ── beside a plain chat (App View) ───────────────────────────────────────────
+# In the Game Room the ROOM keeps a session: it arms her clock, the chat is
+# marked a game's, and leaving writes an end note. Beside a plain chat (her
+# main chat) there is no session and nothing of this game is written into the
+# chat's settings. What a session does is done here instead, from the board's
+# beats, for as long as a film is on: the ACTIVITY is held (core/activity.py:
+# what is said meanwhile is marked as the film's, and folded by her later),
+# and her clock is armed as that activity's own (its cue rows are marked too).
+# No beat: both lapse by themselves.
+
+BESIDE_TTL = 90.0           # the activity's lease, renewed on every beat of a film
+REST_S = 30 * 60.0          # a film nobody has played or spoken beside for this long is at REST: the chat is a plain chat again
+CLOCK_TTL = 60.0            # her clock's: shorter, so it is gone before the film's record is
+ARM_EVERY_S = 20.0          # ...and kept alive this often (a beat comes every five seconds)
+_armed = {}                 # chat key -> (when her clock was last armed beside it, for which activity)
 
 
-def _settle(w, st, cfg):
-    """Under _lock. What became of the last showing, by the room's own clock
-    (its count of her turns and whether the moment is still pending), and
-    whether someone spoke in between (her clock starts again after any turn)."""
-    sent = w['sent']
-    if sent:
-        if st.get('running'):
-            return                                      # her turn on it is in flight
-        if int(st.get('fired') or 0) > sent['fired']:
-            if sent.get('jumps', 0) == w.get('jumps', 0):
-                w['mark'], w['floor'] = sent['hi'], -1.0     # she took it: she has read the film up to there
-            else:
-                # the person moved to another place AFTER that showing was made: what she took was the
-                # old place. The landing stays the start of what she is shown next (it used to be
-                # wiped here, and her next showing was every line of the ten minutes skipped over).
-                w['mark'] = min(sent['hi'], w['floor']) if w['floor'] >= 0 else sent['hi']
-            if sent.get('jump') is not None and sent.get('jump') == w.get('jump'):
-                w['jump'] = w['jump_by'] = None          # she has been told of the skip: once
-            moved = sent.get('jumps', 0) != w.get('jumps', 0)
-            # after a move she has not been shown yet: the shortest gap, as the move itself set it
-            w['sent'], w['played'], w['gap'], w['fails'] = None, 0.0, (_gap_min(cfg) if moved else _gap(cfg)), 0
-        elif not st.get('pending'):
-            # the moment is gone and no turn of hers came of it (it failed, or the room's clock
-            # was made anew): those lines go to her again (twice is better than never). A turn that
-            # keeps failing (a model that is down, a chat its window cannot hold) is asked for less
-            # and less often: every try leaves its lines in the chat and a message over the film.
-            w['fails'] += 1
-            wait = min(RETRY_S * 2 ** (w['fails'] - 1), RETRY_MAX_S)
-            w['sent'], w['played'] = None, max(0.0, w['gap'] - wait)
-        w['last_at'] = st.get('last_at')
-        return
-    last = st.get('last_at')
-    if last != w['last_at']:
-        if last:
-            w['played'], w['gap'] = 0.0, _gap(cfg)       # someone spoke and she answered: a fresh gap from here
-        w['last_at'] = last
-
-
-def _show(chat, k, w, cfg, st, poke=True):
-    """Show her the film as it is now; `poke` asks the room's clock for her
-    turn (False = a showing already asked for, made fresh). True when shown."""
-    from core import cadence, perception
-    if poke and _chat_busy(chat):
-        return False
-    snap = dict(w)                                      # one moment: a beat may move `w` while the picture is made
-    frames, got = _frames(snap, cfg) if _wants_frames(chat) else ([], [])
-    if said_of(chat, snap['film'])[1] == 'heard':
-        # by ear: what the stretch she is asked about holds must be heard before her words are made
-        t = snap.get('t') or 0
-        ears.catch_up(snap['film'], _from(t, snap.get('mark', -1.0), snap.get('floor', -1.0)), t, gate=_gate(chat))
-    text = _scene(snap, got if frames else [], cfg, chat)
-    with _lock:
-        if _watch.get(k) is not w:
-            return False                                # the film was closed while the picture was made
-        if w.get('jumps', 0) != snap.get('jumps', 0):
-            return False                                # the person moved while it was made: it is of the old place
-    if _status(chat).get('running') or (poke and _chat_busy(chat)):
-        # someone began to speak meanwhile: not a line right after theirs. And a turn of HERS that began
-        # meanwhile has taken what was on the table: a newer showing laid down now would be marked as read.
-        return False
-    perception.deposit(chat, frames=frames, text=text, source='movie-night')
-    # `jump`: the skip this showing tells her of. It is forgotten when she TAKES the showing (_settle), not
-    # here: a showing made fresh while it waits is laid over this one, and must still say it.
-    if poke:
-        cadence.poke(chat, force=True)
-        w['sent'] = {'hi': snap['t'], 'fired': int(st.get('fired') or 0), 'wall': _now(),
-                     'jumps': snap.get('jumps', 0), 'jump': snap.get('jump')}
-    elif w['sent']:
-        w['sent'].update(hi=snap['t'], wall=_now(), jumps=snap.get('jumps', 0), jump=snap.get('jump'))
-    if w['sent'] and w.get('jumps', 0) != snap.get('jumps', 0):
-        w['sent']['wall'] = 0.0                         # the person moved in that last instant: made anew on the next beat
-    logger.info(f"[MOVIE] {_label(chat)}: shown {snap['film']['title']} at {eyes.clock(snap['t'])} "
-                f"({len(got) if frames else 0} frame(s), {len(text)} chars{'' if poke else ', made fresh'})")
-    return True
-
-
-def _wants_frames(chat):
+def _beside(chat) -> bool:
+    """Is `chat` a plain chat this board is open beside (not a Movie Night session of the Game Room)?"""
     try:
         import gameroom_core as gc
-        return gc.effective_for_chat(chat).get('send_frames') is not False
+        return gc.game_session(chat) != GAME
     except Exception:
-        return True
+        return False
+
+
+def _keep_beside(chat, vid, film, board):
+    """A film is on beside a plain chat: its activity is held and her clock is armed as its own."""
+    try:
+        from core import activity, cadence
+        import gameroom_core as gc
+        aid = activity.hold(chat, PLUGIN, vid, film['title'], f'board:{board or "page"}', ttl=BESIDE_TTL)
+        k, now = _key(chat), _now()
+        if now - _armed.get(k, (0, None))[0] >= ARM_EVERY_S or _armed.get(k, (0, None))[1] != aid:
+            spec = gc.cadence_spec(chat)                # this game's own settings: a plain chat has no session layer
+            cadence.arm(chat, owner=HOLDER, ttl=CLOCK_TTL, prompt=gc.cadence_prompt(chat, game_id=GAME),
+                        title='Movie Night', activity=aid, **spec)
+            if len(_armed) > 64:
+                _armed.clear()
+            _armed[k] = (now, aid)
+        return aid
+    except Exception as e:                              # a private chat, a room, her clock held by something else
+        logger.info(f"[MOVIE] {_label(chat)}: the film is not kept with this chat: {e}")
+        return None
+
+
+def _put_away(chat):
+    """The film was put away beside a plain chat: its record waits to be folded, and her clock is gone.
+    (Left armed, it would run out on a chat with nothing on, and she would be asked to speak of nothing.)"""
+    try:
+        from core import activity, cadence
+        _armed.pop(_key(chat), None)
+        on = activity.live(chat)
+        if on and on.get('plugin') == PLUGIN:           # ours only: the shelf's beat comes every half minute
+            activity.end(chat)
+        cadence.disarm(chat, owner=HOLDER)
+    except Exception as e:
+        logger.info(f"[MOVIE] {_label(chat)}: the film was put away, and its record or her clock was not let go: {e}")
+
+
+def showing(chat, want):
+    """Core's question at her turn (core/perception.py source): what does she see on `chat` now? Asked on
+    the room's clock, as the person whose session it is. None: not a Movie Night session. QUIET: ours,
+    and nothing is going by (the shelf, a paused film, a board gone quiet): no turn. Else the film as it
+    is at this moment: the sheet of the stretch since her last line and its dialogue. `done` is core's
+    word on what became of it (_took). It never raises: core reads a source that failed as "not mine",
+    and her turn then ran with nothing in it."""
+    try:
+        return _showing(chat, want)
+    except Exception as e:
+        logger.warning(f"[MOVIE] what she sees could not be said ({type(e).__name__}: {e}): no line of hers this time")
+        from core import perception
+        with _lock:
+            known = _key(chat) in _watch
+        return perception.QUIET if known or _session(chat) else None
+
+
+def _showing(chat, want):
+    from core import perception
+    want = want if isinstance(want, dict) else {}
+    k = _key(chat)
+    with _lock:
+        w = _watch.get(k)
+        snap = dict(w) if w else None                   # one moment: a beat may move `w` while the picture is made
+    if snap is None:
+        # no board has said a word (Sapphire restarted with the room open): a session of ours has
+        # nothing to say, and any other chat is not ours to answer for
+        return perception.QUIET if _session(chat) else None
+    if not snap.get('beside') and not _ours(chat):
+        return None                                     # the name is another chat's now
+    # (beside a plain chat her clock is OURS alone, armed by our beats: never "not ours", or she would be
+    # asked to speak about nothing in her own chat)
+    credits = bool(snap['ended'] and want.get('forced'))
+    if not snap.get('film') or _now() - snap['seen'] > BEAT_STALE_S or not (snap['playing'] or credits):
+        return perception.QUIET                         # the shelf, a paused film, a board gone quiet
+    film, t = snap['film'], snap.get('t') or 0
+    if said_of(chat, film)[1] == 'heard':
+        # by ear: what the stretch she is asked about holds must be heard before her words are made
+        ears.catch_up(film, _from(t, snap.get('mark', -1.0), snap.get('floor', -1.0)), t, gate=_gate(chat))
+    cells = want.get('frames_per_tick') if want.get('send_frames') else 0
+    frames, got = _frames(snap, cells, want.get('frame_short_edge_px'))
+    text = _scene(snap, got if frames else [], chat)
+    with _lock:
+        if _watch.get(k) is not w or w.get('jumps', 0) != snap.get('jumps', 0):
+            return perception.QUIET                     # closed, or moved to another place, while the picture was made
+    where = _label(chat)                                # (a private session's film is not named in the log either)
+    logger.info(f"[MOVIE] {where}: shown {'a film' if where == 'a private session' else film['title']} at {eyes.clock(t)} "
+                f"({len(got) if frames else 0} frame(s), {len(text)} chars)")
+    return {'frames': frames, 'text': text, 'source': 'movie-night', 'done': lambda ok: _took(k, w, snap, ok)}
+
+
+def _took(k, w, snap, ok):
+    """Core's word on a showing: her turn on it ran (`ok`), or it did not (someone began to speak, the
+    turn failed). Only a turn that ran has read the film up to there, and been told of a skip."""
+    with _lock:
+        if _watch.get(k) is not w:
+            return                                      # the film was closed meanwhile
+        if not snap.get('ended'):
+            w['credits'] = False                        # a film that ended while she spoke: core let that moment go with this turn
+        elif not ok:
+            w['tries'] = w.get('tries', 0) + 1          # the credits' line failed: asked for once more, not for ever
+            if w['tries'] < CREDIT_TRIES:
+                w['credits'] = False
+        if not ok:
+            return
+        if snap.get('jumps', 0) == w.get('jumps', 0):
+            w['mark'], w['floor'] = snap['t'], -1.0     # she took it: she has read the film up to there
+        else:
+            # the person moved to another place AFTER that showing was made: what she took was the
+            # old place. The landing stays the start of what she is shown next (it used to be
+            # wiped here, and her next showing was every line of the ten minutes skipped over).
+            w['mark'] = min(snap['t'], w['floor']) if w['floor'] >= 0 else snap['t']
+        if snap.get('jump') is not None and snap.get('jump') == w.get('jump'):
+            w['jump'] = w['jump_by'] = None              # she has been told of the skip: once
+
+
+def _sheet_of(chat):
+    """(frames, frame width) of the sheet on this session, from the room's Cadence box ("show screen",
+    "frames/turn", "frame size"): what core hands showing() at her own turn, read here for a turn the
+    person speaks. 0 frames = no picture."""
+    try:
+        import gameroom_core as gc
+        eff = gc.effective_for_chat(chat) or {}
+    except Exception:
+        return 6, eyes.CELL_W
+    if eff.get('send_frames') is False:
+        return 0, eyes.CELL_W
+    return int(eff.get('frames_per_tick') or 6), int(eff.get('frame_short_edge_px') or eyes.CELL_W)
+
+
+# Until 2026-12-31 her gap and the sheet's frame count were settings of this game's own (the gear).
+# They are the room's now (the sidebar's Cadence). What a person had set there is carried over, once.
+_OLD = {'gap_min': ('cadence_min', 120), 'gap_max': ('cadence_max', 420), 'cells': ('frames_per_tick', 6)}
+_carried = False
+
+
+def carry_over():
+    """Move a saved gap_min / gap_max / cells into this game's Cadence (its own layer of the room's
+    settings), where nothing is set there yet, and drop the old keys. True when something was moved."""
+    global _carried
+    if _carried:
+        return False
+    try:
+        import gameroom_core as gc
+        stored = gc.store.get(f'gamecfg:{GAME}')
+    except Exception:
+        return False                                    # the Game Room is not up yet: the next beat asks again
+    _carried = True
+    if not isinstance(stored, dict) or not any(key in stored for key in _OLD):
+        return False
+    try:
+        has, patch = gc.game_room_overrides(GAME), {}
+        for old, (key, default) in _OLD.items():
+            if old not in stored:
+                continue
+            try:
+                val = float(stored.pop(old))
+            except (TypeError, ValueError):
+                continue
+            if val == default:
+                continue
+            if old == 'cells' and val <= 0:
+                key, val = 'send_frames', False         # "0 = no picture" is the room's "show screen", off
+            if key not in has:
+                patch[key] = val
+        gc.store.save(f'gamecfg:{GAME}', stored)        # the old keys are gone: this is done once
+        if patch:
+            gc.save_game_room_overrides(GAME, patch)
+            logger.info(f"[MOVIE] her clock is the room's now: carried over {', '.join(sorted(patch))} to this game's Cadence")
+        return bool(patch)
+    except Exception as e:
+        logger.warning(f"[MOVIE] the old gap settings were not carried over to the room's Cadence: {e}")
+        return False
 
 
 # ── a person's own turn ──────────────────────────────────────────────────────
@@ -792,7 +945,15 @@ def ghost(chat, said=''):
     with _lock:
         w = _watch.get(_key(chat))
     if w and w.get('film'):
-        if not _ours(chat):
+        if w.get('beside'):
+            # Beside a plain chat nothing says "the film is gone" but the beats: a closed tab, a sleeping
+            # laptop. A film whose board is quiet, or that is at rest, is not in her chat's turns (it
+            # stayed on every typed turn until Sapphire restarted).
+            if w.get('rest') or _now() - w['seen'] > BESIDE_TTL:
+                return None
+            with _lock:
+                w['talk'] = _now()                      # talked over: it is kept with the chat a while longer
+        elif not _ours(chat):
             return None                                 # the name is another chat's now
         cues, state = said_of(chat, w['film'])         # by ear: what is heard so far (a typed turn never waits for it)
         head = _head(w, _now())
@@ -812,6 +973,19 @@ def ghost(chat, said=''):
             + ('watched to the end.' if seen.get('done') else f'left at {eyes.clock(seen.get("t"))}.'))
 
 
+def _session(chat):
+    """Is Movie Night on `chat`, for sure: its own session in the Game Room, or a plain chat a film is on
+    beside? No when the Game Room cannot be asked."""
+    try:
+        import gameroom_core as gc
+        if gc.game_session(chat) == GAME:
+            return True
+        on = gc.playing(chat) if hasattr(gc, 'playing') else None
+        return bool(on) and on['game'] == GAME
+    except Exception:
+        return False
+
+
 def _ours(chat):
     """Is `chat` a Movie Night session (still)? Yes when the Game Room cannot be asked."""
     try:
@@ -824,14 +998,32 @@ def _ours(chat):
         return False
 
 
-def look(chat):
-    """The sheet for this moment, [{data, media_type}], for a turn the person
-    speaks: what the last stretch of the film looked like."""
+def look(chat, still=None):
+    """The picture for a turn the person speaks or types, [{data, media_type}]: the sheet of the last
+    stretch of the film. `still` (seconds): the film is PAUSED there and they are asking about what is on
+    the screen, so it is that one frame, whole (Krem, 2026-12-31: a sixth of a sheet is too small to read
+    what someone points at)."""
     with _lock:
         w = _watch.get(_key(chat))
-    if not w or not w.get('film') or not _wants_frames(chat):
+    if not w or not w.get('film'):
         return []
-    return _frames(w, _cfg())[0]
+    cells, cell_w = _sheet_of(chat)
+    if cells <= 0:
+        return []
+    if still is None:
+        return _frames(w, cells, cell_w)[0]
+    try:
+        at = max(0.0, float(still))
+    except (TypeError, ValueError):
+        return _frames(w, cells, cell_w)[0]
+    if at != at:
+        return _frames(w, cells, cell_w)[0]
+    if w.get('dur'):
+        at = min(at, float(w['dur']))
+    jpg, _got = eyes.sheet_safely(w['film']['src'], [at], cell_w=0, quality=STILL_QUALITY)
+    if not jpg or len(jpg) > MAX_SHEET_BYTES:
+        return _frames(w, cells, cell_w)[0]             # the whole frame could not be had: the sheet, as ever
+    return [{'data': base64.b64encode(jpg).decode('ascii'), 'media_type': 'image/jpeg'}]
 
 
 def forget(chat=None):

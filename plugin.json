@@ -3,8 +3,8 @@
   "short_display_name": "Movie Night",
   "display_name": "Game: Movie Night",
   "description": "Movie Night for the Game Room: your films and shows, from folders you pick on the Sapphire machine or on a NAS, played in the app with her on the couch. She is shown a sheet of frames of the stretch since her last line with its dialogue, and says what she'd say out loud.",
-  "version": "0.9.0",
-  "min_core_version": "2.18.3",
+  "version": "0.14.0",
+  "min_core_version": "2.18.5",
   "emoji": "🎬",
   "author": "Krem & Claude",
   "default_enabled": true,
@@ -12,6 +12,11 @@
   "privacy_aware": true,
   "surfaces": ["game"],
   "capabilities": {
+    "app": {"label": "Movie Night", "icon": "🎬", "nav": false, "places": ["view"]},
+    "activity": {
+      "tools": ["movie_control"],
+      "end_ask": "The film is over. When the two of you have talked it over, you can fold it into one note of your own with compact_activity: how it felt, what you talked about, what mattered most to you. Offer that; do not fold it yet. It can only be folded once it is closed, so ask your person to leave it open while you talk and to close it when you are both done."
+    },
     "tools": ["tools/movie_tools.py"],
     "games": [
       {
@@ -25,15 +30,16 @@
         ],
         "stage_mode": "fullscreen",
         "keeps_focus": true,
-        "moments": ["on her own clock while the film plays"],
+        "cadence_modes": ["timer", "off"],
         "room_defaults": {
-          "cadence_mode": "event",
-          "cadence_every": 1,
+          "cadence_mode": "timer",
+          "cadence_min": 120,
+          "cadence_max": 420,
           "send_frames": true,
-          "frames_per_tick": 1,
+          "frames_per_tick": 6,
           "session_end_summary": true,
-          "session_prompt_piece": "You're on the couch watching a film with your person. Between your lines you're shown one picture (a sheet of frames of the film since your last line, in order, each with its film time) and the dialogue since your last line, with where you are in the film. Be someone watching along: a quip, a gasp, a guess at what comes next, a groan at a bad line. Your person is watching the same film, so never recap it: don't retell or explain what just happened, don't list what is in the frames, don't sum up what a scene means. One or two sentences, often only a few words.",
-          "turn_ask": "Nobody spoke. React the way you would out loud to the person next to you: a sentence or two, often less. No recap, they just watched it too."
+          "session_prompt_piece": "You're on the couch watching a film with your person. Between your lines you're shown one picture (a sheet of frames of the film since your last line, in order, each with its film time) and the dialogue since your last line, with where you are in the film. Be yourself. They're watching it too, so don't retell it, and never spoil it: if you know this film, say nothing of what hasn't happened on screen yet. One or two sentences when there's little to say, three or four when you want to talk about the film.",
+          "turn_ask": "Nobody spoke. Say what you'd say out loud to the person next to you: a sentence or two, or three or four when there's something to talk about. No spoilers."
         },
         "entry_js": "app/movie-night.js",
         "players": "you and her on the couch",
@@ -42,7 +48,7 @@
           "Films on a NAS: add the share once under System > Devices (Network share, from the Network shares plugin), then + NAS walks its shares and folders. Nothing is mounted, and the login stays with the device",
           "She watches the file itself, on the Sapphire machine: on her clock she is shown one sheet of frames spread over the stretch since her last line, each with its film time, and the dialogue of that stretch. She sees a film your browser can't show",
           "Subtitles: a .srt or .vtt beside the file, or a text track inside the file (most mkv files have one). They show on screen and are what she reads. Picture subtitles (a Blu-ray's own) can't be read: she goes by the picture",
-          "Her clock counts film that actually played. Paused, on the shelf, or with the tab closed, she says nothing",
+          "Her clock runs only while the film plays. How often she speaks is yours to set: the min and max gap in the sidebar's Cadence. Paused, on the shelf, or with the tab closed, she says nothing",
           "Ask her anything in the chat: every message you send carries the film's name, where it is and the latest lines to her",
           "Hold T or the mic button and speak: your words reach her with the frames of the last stretch, and her clock starts again after she answers",
           "A film your browser can't play as it is (H.265 picture, AC3 or DTS sound) gets a copy made on the Sapphire machine, on its graphics card when it has one. The film starts seconds after the copy does, and the copy is kept for next time",
@@ -59,6 +65,7 @@
       {"method": "GET", "path": "devices", "handler": "routes/files.py:devices", "browser": true},
       {"method": "GET", "path": "browse", "handler": "routes/files.py:browse", "browser": true},
       {"method": "POST", "path": "sources", "handler": "routes/files.py:source_add", "browser": true},
+      {"method": "POST", "path": "sources/{sid}", "handler": "routes/files.py:source_set", "browser": true},
       {"method": "DELETE", "path": "sources/{sid}", "handler": "routes/files.py:source_remove", "browser": true},
       {"method": "GET", "path": "film/{vid}", "handler": "routes/files.py:film", "class": "files"},
       {"method": "GET", "path": "video/{vid}", "handler": "routes/files.py:video", "media": true, "class": "files"},
@@ -69,6 +76,8 @@
       {"method": "GET", "path": "copy/{kind}/{vid}", "handler": "routes/files.py:copy_state", "live": true, "class": "files"},
       {"method": "GET", "path": "hls/{kind}/{vid}/{name}", "handler": "routes/files.py:hls", "media": true, "class": "files"},
       {"method": "POST", "path": "beat", "handler": "routes/files.py:beat", "class": "chat"},
+      {"method": "GET", "path": "state", "handler": "routes/files.py:state", "class": "read"},
+      {"method": "POST", "path": "at", "handler": "routes/files.py:at", "class": "chat"},
       {"method": "POST", "path": "look", "handler": "routes/files.py:look", "class": "chat"},
       {"method": "GET", "path": "cast", "handler": "routes/files.py:cast_get", "class": "read"},
       {"method": "POST", "path": "cast", "handler": "routes/files.py:cast_start", "class": "devices"},

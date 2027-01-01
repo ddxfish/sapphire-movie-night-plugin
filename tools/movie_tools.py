@@ -1,11 +1,13 @@
 # tools/movie_tools.py - her hand on the film: play, pause, another place, the volume.
 #
-# One tool, hidden: it means nothing outside a Movie Night session, so the
-# Toolsets page never lists it. It reaches a session one way, the tick under
-# that session's toolset ("include movie tools": the Game Room writes the
-# tool's name into the session chat's `extra_tools`; games/movie-night/meta.json
-# names it). One tool with an `action`, not four: its text never changes, and
-# the tool list is the front of what the model caches.
+# One tool, hidden: it means nothing outside a film, so the Toolsets page
+# never lists it. It reaches a Game Room session one way, the tick under that
+# session's toolset ("include movie tools": the Game Room writes the tool's
+# name into the session chat's `extra_tools`; games/movie-night/meta.json
+# names it). Beside a plain chat core lends it for as long as the film is
+# kept with the chat (plugin.json `capabilities.activity.tools`). One tool
+# with an `action`, not four: its text never changes, and the tool list is
+# the front of what the model caches.
 #
 # The player is the board (a browser tab). watch.control puts down what she
 # asked, the board does it and says so on its next beat; she is told what
@@ -68,12 +70,12 @@ def execute(function_name, arguments, config=None, *_more):
         return f'Unknown function: {function_name}', False
     chat = _chat()
     try:
-        import gameroom_core as gc
-        ours = bool(chat) and gc.game_session(chat) == GAME
+        import watch
+        ours = bool(chat) and watch._session(chat)      # its own session, or a plain chat a film is on beside
     except Exception:
         ours = False
     if not ours:
-        return 'This works in a Movie Night session only (Apps > Game Room > Movie Night), while a film is on.', False
+        return 'This works only while a film is on in Movie Night (the Game Room, or beside this chat).', False
     args = arguments if isinstance(arguments, dict) else {}
     try:
         import watch
