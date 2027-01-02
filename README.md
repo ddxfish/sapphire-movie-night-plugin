@@ -371,12 +371,10 @@ Turning subtitles off in the player's own menu hides them from you only.
   films go to the model she runs on, as the film's own title and lines do
   while you watch. An API key needs "Devices and this machine" to use it
   through her. She cannot start a film beside a private chat.
-- **She knows where it can play.** Each time she starts a film she is told
-  that her `app_view` tool opens Movie Night again if you closed it or are
-  at another screen, that playing it again goes on from where you were, and
-  that it can go to a speaker instead. So "bring the movie back up" and
-  "put it on the speaker" both work in plain words. (Give her `app_view`
-  beside `movie_library` for the first.)
+- **She opens it for you.** When she starts a film she is told to call her
+  `app_view` tool to open Movie Night beside the chat, and that it can go
+  to a speaker instead. Sapphire opens it by itself as well when it can;
+  her own call makes it sure. Give her `app_view` beside `movie_library`.
 - **Whichever way you talk to her, she sees the film.** Typed, Send, the
   chat's mic button, the wake word: your line carries the frames of that
   moment. (Sapphire asks Movie Night for them when your turn begins; before

@@ -55,9 +55,9 @@ def test_list_and_search_say_the_shelf(tool):
 
 def test_play_hands_the_film_to_the_chats_board_and_opens_movie_night_beside_it(tool):
     said, ok = tool.execute('movie_library', {'action': 'play', 'title': 'truman show'})
-    assert ok and said.startswith('Putting "The Truman Show (1998)" on') and said.endswith('\n<<APPVIEW>>')
-    # she is told how it is opened again and where else it can play, as something for later, not to do now
-    assert 'Nothing more is needed now.' in said and 'your app_view tool opens it again (app "movie night")' in said
+    assert ok and said.startswith('"The Truman Show (1998)" is ready to play.') and said.endswith('\n<<APPVIEW>>')
+    # no board has it yet: she is told to open Movie Night herself, now, and where else it can play
+    assert 'Now call your app_view tool with app "movie night"' in said and 'the film starts as it opens' in said
     assert 'on a speaker with a screen: play it again with `on`' in said
     ((chat, vid),) = tool.opened
     assert chat == CHAT and sources.resolve(vid)['name'] == 'The.Truman.Show.1998.mkv'
