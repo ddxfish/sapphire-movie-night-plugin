@@ -968,7 +968,8 @@ def _showing(chat, want):
     where = _label(chat)                                # (a private session's film is not named in the log either)
     logger.info(f"[MOVIE] {where}: shown {'a film' if where == 'a private session' else film['title']} at {eyes.clock(t)} "
                 f"({len(got) if frames else 0} frame(s), {len(text)} chars)")
-    return {'frames': frames, 'text': text, 'source': 'movie-night', 'done': lambda ok: _took(k, w, snap, ok)}
+    # show: the sheet is kept in the chat for the person to look at (what she saw), out of her view
+    return {'frames': frames, 'text': text, 'source': 'movie-night', 'show': True, 'done': lambda ok: _took(k, w, snap, ok)}
 
 
 def _took(k, w, snap, ok):

@@ -198,7 +198,12 @@ in it), not a separate session.
   (see "Her part"): ask her what there is, or for a title, and Movie Night
   opens beside the chat with the film playing.
 - **Every line you type while a film is on** carries a frame sheet, as in
-  the room: it costs tokens in a chat that also holds her day.
+  the room. **You can see what she was shown**: the sheet is drawn in your
+  bubble, and on her own lines it is on the dim row above her words (the cue
+  she was given), with a dashed edge; click it to see it whole. She sees a
+  sheet in its own turn only. It is never sent to her again, so it costs its
+  tokens once, and it is not one of the pictures "in her view" above the
+  composer. A sheet is about 35 KB, kept with the chat.
 - **A film left alone comes to rest.** Paused or finished, with nobody
   playing it and nobody talking in the chat for 30 minutes, it is no longer
   kept with the chat: what is said from then on is the plain chat's, with no

@@ -2,7 +2,7 @@
   "plugin": "game-movie-night",
   "version": "0.15.0",
   "files": {
-    "README.md": "sha256:22b22126023e328e5a11632ead19d18a5c40e1f5286d4ff44b90e762f3d94505",
+    "README.md": "sha256:57cf2a7f89dab8c26710f1ca1fc87a013fc7c9b087b7680029ef15fdc7549da6",
     "app/hls.light.min.js": "sha256:f7e2119b620b9e46b765e9fb85c4ef8a6295b07cf29b87907425103d76518a7f",
     "app/index.js": "sha256:3e4e920cf95aeb07c45146113ebcaa18fa8ff0fb62cb74288a7691742baba0db",
     "app/movie-night.js": "sha256:4699f5b0b593508dd086b3c273b63f8bf7102f2ba70f79f3f9343a6d3d8b80ef",
@@ -36,7 +36,7 @@
     "tests/test_watch.py": "sha256:f64b57a6fe7acff20ed8311e4302485b098a1ffa30fbf02356c59ea5c9d28f5b",
     "tools/library_tools.py": "sha256:fcdfd4861dd1aeff5b6c0f9065d3eefee48684b8256405ad20dc92e632d2dc9e",
     "tools/movie_tools.py": "sha256:0c9cdf58ad191aea9e875cbc8f2276e8d17bc74ced36827b0391e591afd3cff0",
-    "watch.py": "sha256:bc636bdccc6fe2a1ced1e37190518d570da716b62cf0eec23628bf2f4340254a"
+    "watch.py": "sha256:50b0aba4d09c7d16e690b000b90f23e98bad88cd80dc753b4bc4b41349e609a7"
   },
-  "signature": "xnRvxlASm1+c1pY/656RVf7W0N6T7ISUROdVGxUzlROrNtYW2j0Gjlz1P0JO6a/KrSwVsE6uKTkoG1Tj+mc4DQ=="
+  "signature": "CvcdfYWwqTVLP3MZYdNCb1trIgiSmQVqislzcpHXl/OOJL5yXucUxNBwVFakEzJDouFL46pWtFcmLepraiRtAg=="
 }
