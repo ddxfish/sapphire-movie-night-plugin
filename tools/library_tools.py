@@ -80,6 +80,18 @@ TOOLS = [{
 }]
 
 
+# Where else the film can be watched, said to her with every film she starts: her person may be at
+# another screen, or want it on a speaker, and she is the one who can move it (Krem, 2027-01-01).
+WHERE_ELSE = {
+    # (said as something for LATER: told "app_view opens it", she called app_view after every play, 2027-01-01)
+    'page': ('Nothing more is needed now. Later, if your person says they cannot see it (they closed it, or are at '
+             'another screen), your app_view tool opens it again (app "movie night"), and playing the film again '
+             'goes on from where you two were. It can also play on a speaker with a screen: play it again with `on`.'),
+    'board': ('To watch it in their browser instead: action "stop", then play it again without `on`. Your app_view '
+              'tool (app "movie night") opens its remote beside the chat.'),
+}
+
+
 def _chat():
     try:
         from core.chat.function_manager import tool_context
@@ -190,7 +202,7 @@ def _cast(chat, film, said, on):
     watch.ask_page(chat, film['id'])                    # a page of this chat that is open becomes its remote (and stops playing it itself)
     words = (f'"{said}" is playing on {device}' + (f', from {eyes.clock(t)} where you two were' if t else '')
              + '. Its picture and sound are there. While it is on you can work it with movie_control '
-             '(pause, play, seek, volume), and action "stop" here takes it off.')
+             '(pause, play, seek, volume), and action "stop" here takes it off. ' + WHERE_ELSE['board'])
     return words + ('\n' + marker if marker else ''), True
 
 
@@ -247,11 +259,10 @@ def _play(title, on=''):
             return (f'"{said}" is on the shelf, but it cannot be put on here: {why}. '
                     'Your person can start it from Movie Night.'), False
     if watch.open_film(chat, film['id']) == 'on':
-        words = f'"{said}" is on now in Movie Night.'
+        words = f'"{said}" is on now in Movie Night beside the chat. ' + WHERE_ELSE['page']
     else:
-        words = (f'Putting "{said}" on: Movie Night opens beside the chat and the film starts there. '
-                 'If it does not open by itself, it starts as soon as your person opens Movie Night '
-                 '(the card under your reply, or the App View button on the Chat page).')
+        words = (f'Putting "{said}" on: Movie Night is opening beside the chat by itself, and the film starts '
+                 'there. ' + WHERE_ELSE['page'])
     return words + ('\n' + marker if marker else ''), True
 
 

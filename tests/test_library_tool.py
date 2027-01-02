@@ -56,7 +56,9 @@ def test_list_and_search_say_the_shelf(tool):
 def test_play_hands_the_film_to_the_chats_board_and_opens_movie_night_beside_it(tool):
     said, ok = tool.execute('movie_library', {'action': 'play', 'title': 'truman show'})
     assert ok and said.startswith('Putting "The Truman Show (1998)" on') and said.endswith('\n<<APPVIEW>>')
-    assert 'the card under your reply' in said                  # core draws it for her open (app_view.open_mine)
+    # she is told how it is opened again and where else it can play, as something for later, not to do now
+    assert 'Nothing more is needed now.' in said and 'your app_view tool opens it again (app "movie night")' in said
+    assert 'on a speaker with a screen: play it again with `on`' in said
     ((chat, vid),) = tool.opened
     assert chat == CHAT and sources.resolve(vid)['name'] == 'The.Truman.Show.1998.mkv'
 
@@ -64,7 +66,8 @@ def test_play_hands_the_film_to_the_chats_board_and_opens_movie_night_beside_it(
 def test_a_film_already_on_is_said_so(tool, monkeypatch):
     monkeypatch.setattr(watch, 'open_film', lambda chat, vid, **k: 'on')
     said, ok = tool.execute('movie_library', {'action': 'play', 'title': 'truman show'})
-    assert ok and said.startswith('"The Truman Show (1998)" is on now in Movie Night.')
+    assert ok and said.startswith('"The Truman Show (1998)" is on now in Movie Night beside the chat.')
+    assert 'app_view' in said and '`on`' in said
 
 
 def test_a_title_that_means_two_starts_nothing(tool):
@@ -173,6 +176,7 @@ class TestOnABoard:
     def test_she_sends_a_film_to_the_speaker_in_her_own_words(self, tool, house):
         said, ok = tool.execute('movie_library', {'action': 'play', 'title': 'truman show', 'on': 'the AI speaker mic'})
         assert ok and said.startswith('"The Truman Show (1998)" is playing on ai-speaker-mic.') and 'action "stop"' in said
+        assert 'To watch it in their browser instead' in said and 'app_view' in said
         assert house.started == [(CHAT, 'ai-speaker-mic', 'The.Truman.Show.1998.mkv', 0.0)]
         assert tool.opened == []                               # not started on the page as well
         assert len(house.asked) == 1                           # a page of this chat that is open becomes its remote

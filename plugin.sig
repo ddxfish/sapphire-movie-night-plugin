@@ -1,8 +1,8 @@
 {
   "plugin": "game-movie-night",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "files": {
-    "README.md": "sha256:57cf2a7f89dab8c26710f1ca1fc87a013fc7c9b087b7680029ef15fdc7549da6",
+    "README.md": "sha256:c23605de6f6999e0454da17e3101503cabccf1eb9c211765a953fc6465a2a49c",
     "app/hls.light.min.js": "sha256:f7e2119b620b9e46b765e9fb85c4ef8a6295b07cf29b87907425103d76518a7f",
     "app/index.js": "sha256:3e4e920cf95aeb07c45146113ebcaa18fa8ff0fb62cb74288a7691742baba0db",
     "app/movie-night.js": "sha256:4699f5b0b593508dd086b3c273b63f8bf7102f2ba70f79f3f9343a6d3d8b80ef",
@@ -16,7 +16,7 @@
     "games/movie-night/meta.json": "sha256:12d637667d65dff5e422bd7068715e18872e7d59287cd319b52a5127e457bbc5",
     "hooks/ghost.py": "sha256:70394e4636f0faebcc096935fe1dc13222da26e10e13aa88535e21994283c979",
     "movie_files.py": "sha256:1a15ecd58674b02a14a2ec780ec4c26023ab412dfb50b015f776a8309216f20a",
-    "plugin.json": "sha256:b3b4f9bfb746a3459ebde4117ef0f261e306031ecb3f8aedf9c49c0df5344eaa",
+    "plugin.json": "sha256:8e158f93b1d3adec390d3b61ac32dec99d0c0067bd538311bae77d74162c389b",
     "routes/files.py": "sha256:f7093d5429f23984d2b2df24f75681405bcd3e3f7f13899e446083088d9df32e",
     "shelf.py": "sha256:cca2710517e5d53858e9f1c5a53d214e1d1addafb48fad1e66bf1e187efb501f",
     "sources.py": "sha256:887c7918c79b959df02dabc95c923510395383b9ccb25f48b02279cc544f488f",
@@ -28,15 +28,15 @@
     "tests/test_devices.py": "sha256:84c9e2b51e2eb3c1e41e63899358a568c09af9fcaa3f825124ddf747f2650357",
     "tests/test_ears.py": "sha256:1252865d6de813d195864bcf6a9082e9e9679dc10150b5ce413be59927d6f43a",
     "tests/test_eyes.py": "sha256:6734d659ec6965829fee79b33066e3f8f1f2668fe782d7fa891a14000a2c235a",
-    "tests/test_library_tool.py": "sha256:afa7b775b80932e14bb5cca799612a8dbc1ea217968414788510e7aeced560d2",
+    "tests/test_library_tool.py": "sha256:9c83744e188d7332b2ddba3881f3817569028ee5b21d773f394b717a7aa32abb",
     "tests/test_movie_files.py": "sha256:029bdc5ea2501c7fe6e7f712d92e94c73c100a69688c415d05cbefb54d21d0d9",
     "tests/test_shelf.py": "sha256:b485082355b46ed692c7d0d7f6e35a1ee95a33744d0edf19c5fd02be65901c00",
     "tests/test_sources.py": "sha256:d960a7cb34fa77d3ce50fc5081864703a7467f2ce55bec476d66a00009da3806",
     "tests/test_tools.py": "sha256:1f7370e0ea07a12dca60516f9520ad086294939414a1c1faaae8e54026c94854",
-    "tests/test_watch.py": "sha256:f64b57a6fe7acff20ed8311e4302485b098a1ffa30fbf02356c59ea5c9d28f5b",
-    "tools/library_tools.py": "sha256:fcdfd4861dd1aeff5b6c0f9065d3eefee48684b8256405ad20dc92e632d2dc9e",
+    "tests/test_watch.py": "sha256:434b1662c43619106e413621b3a04bd54cf9c2f0330e92643bf95302fd882277",
+    "tools/library_tools.py": "sha256:8d67991276a15a0183c025a30897aedc2a7a434c476331b993eb3ab60f103735",
     "tools/movie_tools.py": "sha256:0c9cdf58ad191aea9e875cbc8f2276e8d17bc74ced36827b0391e591afd3cff0",
-    "watch.py": "sha256:50b0aba4d09c7d16e690b000b90f23e98bad88cd80dc753b4bc4b41349e609a7"
+    "watch.py": "sha256:d2ad4dca433187a3d7d3e4790f0a7e41f1c5d71f3710569138a591c82d3665f1"
   },
-  "signature": "XpVTOJwfudGyuHxhR2HLArheem4brOL4cNbBBfKxgJWanZkTXgxPoJpGLi15CgR5N8GjsSyFYxrcyV9Z5ZrDCQ=="
+  "signature": "TdVWHnFCqtbEV9MlUVRs2gCiAj8fuffSXkDwcNDmx7ZiJlAE7DybrLJzmpG0dKBxf/kFlrYXuE5WNzKgzWKXAA=="
 }

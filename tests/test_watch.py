@@ -1056,6 +1056,28 @@ class TestBesideAPlainChat:
         plain.beat()
         assert cadence.status(CHAT)['armed'] is True
 
+    def test_core_is_given_the_frames_of_the_moment_for_a_persons_turn(self, plain, monkeypatch):
+        """perception.glancer: a line that did not pass the board (the chat's mic button, the wake word, a
+        phone) is shown the film too. Not when no film is on, when it is at rest, or for another chat."""
+        from core import perception
+        assert watch.glance(CHAT) is None                                   # the shelf
+        plain.play(30)
+        got = watch.glance(CHAT)
+        assert got and got[0]['media_type'] == 'image/jpeg' and watch.glance('another-chat') is None
+        seen = []
+        monkeypatch.setattr(watch, 'look', lambda chat, still=None: seen.append(still) or [{'data': 'x', 'media_type': 'image/jpeg'}])
+        plain.beat(paused=True)
+        watch.glance(CHAT)
+        assert seen[-1] == plain.t                                          # paused: the one frame it stands on, whole
+        watch._watch[watch._key(CHAT)]['rest'] = True
+        assert watch.glance(CHAT) is None
+        watch._watch[watch._key(CHAT)]['rest'] = False
+        plain.clock['now'] += watch.BEAT_STALE_S + 1
+        assert watch.glance(CHAT) is None                                   # a board nobody has heard from
+        assert watch.glance in perception._glancers                         # registered with core when the plugin listens
+        watch.listen(False)
+        assert watch.glance not in perception._glancers
+
 
 class TestSheAsksForAFilm:
     """Her movie_library tool: the film is handed to the chat's board, now or when it opens."""

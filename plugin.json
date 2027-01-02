@@ -3,7 +3,7 @@
   "short_display_name": "Movie Night",
   "display_name": "Game: Movie Night",
   "description": "Movie Night for the Game Room: your films and shows, from folders you pick on the Sapphire machine or on a NAS, played in the app with her on the couch. She is shown a sheet of frames of the stretch since her last line with its dialogue, and says what she'd say out loud.",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "min_core_version": "2.18.5",
   "emoji": "🎬",
   "author": "Krem & Claude",

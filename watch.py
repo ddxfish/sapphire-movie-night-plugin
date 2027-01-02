@@ -659,6 +659,8 @@ def listen(on=True):
     try:
         from core import perception
         perception.source(showing if on else None, was=None if on else showing)
+        if hasattr(perception, 'glancer'):              # (a core before it: the board's own Enter and Send still carry frames)
+            perception.glancer(glance if on else None, was=None if on else glance)
         _heard = True if on else None
     except Exception as e:                              # a Sapphire from before 2026-12-31 has no source to register
         _heard = None                                   # (tried: said once, not on every beat)
@@ -1147,6 +1149,24 @@ def look(chat, still=None):
     if not jpg or len(jpg) > MAX_SHEET_BYTES:
         return _frames(w, cells, cell_w)[0]             # the whole frame could not be had: the sheet, as ever
     return [{'data': base64.b64encode(jpg).decode('ascii'), 'media_type': 'image/jpeg'}]
+
+
+def glance(chat):
+    """For core, when a PERSON's turn begins on `chat` (perception.glancer): the frames of this moment, as
+    the board's own `look` gives them. The board attaches frames to a line it catches (Enter, Send, its
+    own talk button); a line that came another way (the chat's mic button, the wake word, a phone) is
+    given them here. None: no film of ours is on a board there, it is at rest, or frames are off."""
+    now = _now()
+    with _lock:
+        w = _watch.get(_key(chat))
+        if not (w and w.get('vid') and w.get('film')) or now - w['seen'] > BEAT_STALE_S or w.get('rest'):
+            return None
+        still = w['t'] if w.get('paused') and not w.get('ended') else None     # paused: the one frame it stands on, whole
+    try:
+        return look(chat, still=still) or None
+    except Exception as e:
+        logger.info(f"[MOVIE] {_label(chat)}: no frames for this turn ({type(e).__name__}: {e})")
+        return None
 
 
 def forget(chat=None):
