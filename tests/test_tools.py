@@ -32,7 +32,7 @@ def test_the_tool_is_hidden_and_is_the_one_the_game_names(tool):
     names = [t['function']['name'] for t in tool.TOOLS]
     assert names == tool.AVAILABLE_FUNCTIONS == meta['tools']['names'] == ['movie_control']
     assert all(t['hidden'] is True and t['is_local'] is True for t in tool.TOOLS)
-    assert manifest['capabilities']['tools'] == ['tools/movie_tools.py']
+    assert 'tools/movie_tools.py' in manifest['capabilities']['tools']
     assert set(tool.TOOLS[0]['function']['parameters']['properties']['action']['enum']) == set(watch.ACTIONS)
 
 

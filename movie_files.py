@@ -249,12 +249,14 @@ class Under:
         return self.door.reopen(self._at(rel))
 
 
-def walk(fs, folder, root, depth, out, opened=None):
+def walk(fs, folder, root, depth, out, opened=None, track=None):
     """Every video under `folder` of the place `fs` (a Local, an Under),
     MAX_DEPTH folders deep, hidden names skipped, symlinked folders not
     followed. `root` is the source's id. `opened` counts the folders of this
     whole walk. The top folder that cannot be listed raises (OSError, in
-    words for a device); one further down is skipped."""
+    words for a device); one further down is skipped. `track` (a walk the
+    shelf shows a bar for): one [done, of] per level from the top, the
+    sub-folders of the folder being walked at that level."""
     opened = [0] if opened is None else opened
     opened[0] += 1
     if opened[0] > MAX_FOLDERS:
@@ -266,6 +268,9 @@ def walk(fs, folder, root, depth, out, opened=None):
             raise
         return
     subs = [f['name'] for f in items if f['name'].lower().endswith(SUB_EXTS)]
+    tracked = track is not None and depth < len(track)
+    if tracked:
+        track[depth] = [0, sum(1 for f in items if f['dir'] and not skipped(f['name'], True))]
     for f in sorted(items, key=lambda f: f['name'].lower()):
         if len(out) >= MAX_FILES:
             return
@@ -279,7 +284,10 @@ def walk(fs, folder, root, depth, out, opened=None):
             continue
         if f['dir']:
             if depth < MAX_DEPTH:
-                walk(fs, rel, root, depth + 1, out, opened)
+                walk(fs, rel, root, depth + 1, out, opened, track)
+            if tracked:
+                track[depth][0] += 1
+                track[depth + 1:] = [[0, 0] for _ in track[depth + 1:]]
             continue
         ext = Path(name).suffix.lower()
         if ext not in VIDEO_TYPES:

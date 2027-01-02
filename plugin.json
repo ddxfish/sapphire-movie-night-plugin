@@ -3,21 +3,21 @@
   "short_display_name": "Movie Night",
   "display_name": "Game: Movie Night",
   "description": "Movie Night for the Game Room: your films and shows, from folders you pick on the Sapphire machine or on a NAS, played in the app with her on the couch. She is shown a sheet of frames of the stretch since her last line with its dialogue, and says what she'd say out loud.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "min_core_version": "2.18.5",
   "emoji": "🎬",
   "author": "Krem & Claude",
   "default_enabled": true,
   "pip_dependencies": ["av>=11"],
   "privacy_aware": true,
-  "surfaces": ["game"],
+  "surfaces": ["game", "chat"],
   "capabilities": {
     "app": {"label": "Movie Night", "icon": "🎬", "nav": false, "places": ["view"]},
     "activity": {
       "tools": ["movie_control"],
       "end_ask": "The film is over. When the two of you have talked it over, you can fold it into one note of your own with compact_activity: how it felt, what you talked about, what mattered most to you. Offer that; do not fold it yet. It can only be folded once it is closed, so ask your person to leave it open while you talk and to close it when you are both done."
     },
-    "tools": ["tools/movie_tools.py"],
+    "tools": ["tools/movie_tools.py", "tools/library_tools.py"],
     "games": [
       {
         "id": "movie-night",
@@ -62,6 +62,7 @@
     },
     "routes": [
       {"method": "GET", "path": "library", "handler": "routes/files.py:library", "class": "files"},
+      {"method": "GET", "path": "progress", "handler": "routes/files.py:progress", "class": "files"},
       {"method": "GET", "path": "devices", "handler": "routes/files.py:devices", "browser": true},
       {"method": "GET", "path": "browse", "handler": "routes/files.py:browse", "browser": true},
       {"method": "POST", "path": "sources", "handler": "routes/files.py:source_add", "browser": true},

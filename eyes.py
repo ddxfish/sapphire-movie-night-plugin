@@ -585,8 +585,13 @@ def audio_wav(src, start, end, path, rate=16000):
         s = min(tracks, key=lambda x: audio_rank(str(getattr(x, 'language', None) or '').lower(), _flags(x),
                                                  (x.metadata or {}).get('title'), int(x.index)))
         zero, tb = _zero(c), s.time_base
+        # The seek is the FILE's, not the sound track's. A Matroska file indexes its picture only: asked
+        # for a place on the sound track it has no entry, and reads from the start of the file to get
+        # there (842 MB for a stretch 50 minutes into a 2 GB film: unseen on a disk here, and on a NAS
+        # no stretch was ever heard in time, so she followed a film with no subtitles by nothing).
+        # A little earlier than the stretch: the picture's key frame before it is where the file lands.
         try:
-            c.seek(max(0, int((start + zero - 1.0) / tb)), stream=s, backward=True, any_frame=False)
+            c.seek(max(0, int((start + zero - 2.0) * av.time_base)), backward=True, any_frame=False)
         except Exception:
             pass                                        # a file that cannot seek is read from where it is
         fit = av.AudioResampler(format='s16', layout='mono', rate=rate)

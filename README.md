@@ -19,6 +19,11 @@ source takes it off the shelf and leaves its films alone. What Sapphire kept
 for those films goes with it: their copies, subtitle files you added for
 them, the subtitle tracks she read and what she heard.
 
+While a folder or a share is being read, the shelf says so: a bar, with how
+many videos it has found in how many folders so far. The first read of a big
+NAS can take a minute; its films appear when it is done. A shelf of thousands
+shows its first 300 rows and the search finds the rest.
+
 ### What a folder holds
 
 Every folder you add has a category: **Movies**, **TV**, **Sports**, **Home
@@ -179,11 +184,19 @@ in it), not a separate session.
   `/compact-activity`, to ask her. If nobody does, the night's
   `/compact-daily` folds it.
 - **Her clock** is the same timer, armed for as long as a film is on, with
-  this game's Cadence settings (the Game Room's sidebar for Movie Night is
-  where they are set; a plain chat has no settings of its own for it). Every
-  turn in the chat starts her gap again, a reminder's too.
+  this game's Cadence settings. **The ⏱ line at the top of the column** says
+  what they are and when her next line comes ("her turns: every 2 to 7 min ·
+  next in 1:23"); click it and the fields open in a row: her turns (on a
+  timer, or none), the min and max gap, whether she is shown the screen, how
+  many frames. They are the same settings as the Game Room's sidebar for
+  Movie Night, so a change holds in the room and beside every chat, from the
+  film's next beat. Every turn in the chat starts her gap again, a
+  reminder's too.
 - **Her tool for the player** (`movie_control`) is hers while a film is on,
   with no tick to set.
+- **She can pick the film herself** when her toolset has `movie_library`
+  (see "Her part"): ask her what there is, or for a title, and Movie Night
+  opens beside the chat with the film playing.
 - **Every line you type while a film is on** carries a frame sheet, as in
   the room: it costs tokens in a chat that also holds her day.
 - **A film left alone comes to rest.** Paused or finished, with nobody
@@ -336,6 +349,32 @@ Turning subtitles off in the player's own menu hides them from you only.
   switch. It starts off in a browser that has never turned it on, and then
   her lines only show as words. The film ducks under her voice (the gear:
   30% to start).
+- **She picks the film.** Add `movie_library` to her toolset (Toolsets page,
+  under Media) and she can see the shelf, search it and put a film on, from
+  her own chat: "what could we watch tonight?", "put The Truman Show on",
+  "the next episode of Some Show". Movie Night opens beside the chat with the
+  film playing, as if you had clicked it: it takes the column from another
+  app (not from a game or a film that has something on). A screen that was
+  not in front (a phone, a tab behind another window) gets a card under her
+  reply instead, **Open beside the chat**: press it within a few minutes and
+  the film starts. A browser that has not been clicked yet may want one
+  press of play. (A Sapphire older than this opens it only when the column
+  is free, and shows no card.) She names a film by its title, with
+  S01E03 for an episode; a show with no episode named goes on where you are
+  in it. Her lists are capped for a big library: the 30 newest titles of the
+  shelf, 25 finds of a search, each saying of how many. The titles of your
+  films go to the model she runs on, as the film's own title and lines do
+  while you watch. An API key needs "Devices and this machine" to use it
+  through her. She cannot start a film beside a private chat.
+- **She sends it to a speaker.** "Put Sintel on the speaker by my bed": with
+  a satellite that has a screen (see "On a board's screen") she plays the
+  film there herself, picture and sound, and nobody has to be at the
+  computer: the Sapphire machine is the player. She names the speaker in her
+  own words; when two fit, or none, she is told which ones can show a film
+  now. Her own lines come through the film's sound, "pause it" and "turn it
+  down" work as always, and "turn it off" takes it off (her `stop`), keeping
+  your place. A Chat page that is open on that chat shows the film's remote.
+  A private chat's film is never sent to a speaker.
 - **Her hand on the player.** Tick **include movie tools** under the session's
   toolset (the room's sidebar) and she gets one tool, `movie_control`: play,
   pause, skip to a place ("+30", "-90", "1:02:30"), volume, and where the film
@@ -462,7 +501,9 @@ convert.py                       makes one copy (a program of its own, PyAV, HLS
 watch.py                         her part: the beat, the hold on her clock, what she is shown at her turn, a person's turn, what she asks of the player; beside a plain chat: the activity and her clock
 app/index.js                     the board in App View, beside a plain chat (the Game Room's app/beside.js gives it the room's ctx)
 cast.py                          the film on a board's glass with its sound: the server as the player, her voice mixed in, tap to talk
-tools/movie_tools.py             `movie_control`, her one tool (hidden; the session's tick brings it)
+tools/movie_tools.py             `movie_control`, her tool for the player (hidden; the session's tick brings it)
+tools/library_tools.py           `movie_library`: she lists the shelf, searches it, puts a film on (beside the chat, or on a board's glass) and takes it off
+shelf.py                         the shelf in words for her: capped lists, a title back into one film
 routes/files.py                  the board's doors
 hooks/ghost.py                   the film's name and lines on a turn you send
 app/movie-night.js               the board: shelf, picker, player, beat, duck, talk

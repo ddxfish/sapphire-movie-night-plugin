@@ -243,20 +243,49 @@ def _span(sec):
     return f'{max(1, round(sec))} seconds' if sec < 120 else f'{round(sec / 60)} minutes'
 
 
-def dialogue(cues, state, t, mark, floor, room):
+_BY_EAR = 'You are following this film by ear (speech-to-text on its sound: it has no subtitles you can read)'
+
+
+def _ear_words(ear):
+    """By ear, and this stretch is not (all) heard: what is true of it. '' = it is heard."""
+    if not ear:
+        return ''
+    if ear == 'behind':
+        return 'this stretch is still being listened to: no words for it yet'
+    return f'its sound could not be heard just now ({ear}): go by the picture'
+
+
+def _ear_of(film, state, t, mark, floor):
+    """For a film followed by ear: is the stretch she is about to be told of heard? (ears.unheard)"""
+    if state != 'heard':
+        return ''
+    try:
+        return ears.unheard(film['key'], _from(t, mark, floor), t)
+    except Exception:
+        return ''
+
+
+def dialogue(cues, state, t, mark, floor, room, ear=''):
     """The lines for film time `t`: everything since her last line when she
     has read up to somewhere behind it, else the last WINDOW_S seconds. A
     time stamp once a minute. Too much for `room` chars: the oldest lines go,
-    and it says so."""
-    if not cues:
-        return _BLIND.get(state, _BLIND['none'])
+    and it says so. `ear` (a film followed by ear): what ears.unheard says of
+    this stretch. She is told which it is: nothing was said, it is not heard
+    yet, or it could not be heard. ("Nothing made out" for all three read to
+    her as having no captions at all, when she had been shown every line at
+    her last turn.)"""
     lo = _from(t, mark, floor)
     whole = 0 <= mark <= t and lo == mark
+    if not cues:
+        if state == 'heard' and ear:
+            return f'{_BY_EAR}, and {_ear_words(ear)}.'
+        return _BLIND.get(state, _BLIND['none'])
     lines = [c for c in cues if c['start'] <= t and (c['start'] > lo if whole else c['end'] >= lo)]
     if not lines:
-        if state == 'heard':
-            return _BLIND['heard']
-        return 'No dialogue since your last line.' if whole else f'No dialogue in the last {_span(t - lo)}.'
+        none = 'No dialogue since your last line.' if whole else f'No dialogue in the last {_span(t - lo)}.'
+        if state != 'heard':
+            return none
+        return f'{_BY_EAR}, and {_ear_words(ear)}.' if ear else f'{none} ({_BY_EAR}.)'
     size = sum(len(c['text']) + 1 for c in lines) + int((t - lines[0]['start']) / 60 + 2) * 10
     cut = False
     while len(lines) > 1 and size > room:
@@ -273,7 +302,8 @@ def dialogue(cues, state, t, mark, floor, room):
             else f"The last {_span(t - lines[0]['start'])} of dialogue:")
     if state == 'heard':
         head = head[:-1] + ' (heard by ear, not read: names and odd words may be off, and who says what is not marked):'
-    return ('(More was said than fits here: the earliest lines are left out.)\n' if cut else '') + head + '\n' + '\n'.join(out)
+    tail = f'\n(The newest seconds: {_ear_words(ear)}.)' if state == 'heard' and ear else ''
+    return ('(More was said than fits here: the earliest lines are left out.)\n' if cut else '') + head + '\n' + '\n'.join(out) + tail
 
 
 def _from(t, mark, floor):
@@ -355,7 +385,8 @@ def _scene(w, got, chat=None):
         except Exception:
             tail = ''
     said = dialogue(cues, state, w.get('t') or 0, w.get('mark', -1.0), w.get('floor', -1.0),
-                    TEXT_CAP - len(head) - len(pic) - len(tail) - 120)
+                    TEXT_CAP - len(head) - len(pic) - len(tail) - 120,
+                    ear=_ear_of(w['film'], state, w.get('t') or 0, w.get('mark', -1.0), w.get('floor', -1.0)))
     return (head + pic + '\n' + said)[:TEXT_CAP - len(tail)] + tail
 
 
@@ -440,6 +471,82 @@ def take(chat, board):
         w = _watch.get(_key(chat))
         if w:
             w['board'], w['wall'] = board, None
+
+
+# ── she puts a film on (tools/library_tools.py) ──────────────────────────────
+# The film plays on a board, and the board is a page: she can only ASK for one.
+# The ask goes out as a bus word (a board that is open takes it at once) and is
+# kept for a while, for the board that is only now opening beside the chat: it
+# is handed to that board on its beats until one says it has the film.
+OPEN_TTL_S = 300.0          # how long a film she asked for waits for a board (the card in her reply opens one)
+OPEN_WAIT_S = 4.0           # how long she waits to hear that a board has it
+_asked = {}                 # session key -> {'action': 'open', 'id', 'n', 'at'}
+
+
+def _asked_of(k, now, vid=''):
+    """Under _lock. The film she asked this session's board for and no board has yet, or None."""
+    a = _asked.get(k)
+    if a and (now - a['at'] > OPEN_TTL_S or a['id'] == vid):
+        _asked.pop(k, None)                             # too old to mean it still, or a board has it now
+        return None
+    return {key: a[key] for key in ('action', 'id', 'n')} if a else None
+
+
+def _tell_page(chat, cmd):
+    try:
+        from core.event_bus import publish
+        publish('movie_night_do', {'chat': chat, 'board': None, 'do': [cmd]}, ephemeral=True)
+    except Exception as e:
+        logger.info(f"[MOVIE] {_label(chat)}: the board was not told at once ({e}); its next beat will tell it")
+
+
+def ask_page(chat, vid):
+    """The page of this chat is asked to show this film: to play it, or (a film that is on a board's
+    glass) to be its remote. Kept for a page that is only now opening."""
+    now, k = _now(), _key(chat)
+    with _lock:
+        for old in [o for o, a in _asked.items() if now - a['at'] > OPEN_TTL_S]:
+            _asked.pop(old, None)
+        cmd = {'action': 'open', 'id': vid, 'n': max(int((_asked.get(k) or {}).get('n') or 0) + 1, int(time.time() * 1000))}
+        _asked[k] = dict(cmd, at=now)
+    _tell_page(chat, cmd)
+
+
+def close_film(chat):
+    """She puts the film away: the page of this chat goes back to its shelf. False = no film is on a page."""
+    now, k = _now(), _key(chat)
+    with _lock:
+        _asked.pop(k, None)
+        w = _watch.get(k)
+        on = bool(w and w['vid'] and now - w['seen'] < BEAT_STALE_S)
+    _tell_page(chat, {'action': 'shelf', 'n': int(time.time() * 1000)})     # (told either way: a remote of a film just taken off its board closes too)
+    return on
+
+
+def off(chat):
+    """No board has a film of this chat any more, and no page said so (she took it off a board's glass
+    with no page open): what the shelf's own beat does. Beside a plain chat the film's record and her
+    clock end now, not when the silence is noticed."""
+    return beat(chat, {'id': ''})
+
+
+def open_film(chat, vid, wait=OPEN_WAIT_S, sleep=time.sleep):
+    """She puts a film on. 'on' = a board of this chat has it (now, or within `wait`); 'asked' = none
+    has yet: it starts when Movie Night opens on the chat's page."""
+    now, k = _now(), _key(chat)
+    with _lock:
+        w = _watch.get(k)
+        if w and w['vid'] == vid and now - w['seen'] < BEAT_STALE_S:
+            return 'on'
+    ask_page(chat, vid)
+    end = time.monotonic() + max(0.0, wait)
+    while time.monotonic() < end:
+        with _lock:
+            w = _watch.get(k)
+            if w and w['vid'] == vid:
+                return 'on'
+        sleep(0.1)
+    return 'asked'
 
 
 def _publish(chat, board, cmd):
@@ -581,6 +688,7 @@ def let_go():
     beside a chat. Left as they were, her clock came due within its lease with nothing to ask what she
     sees, and she spoke a "nothing new on the table" line into the chat."""
     _armed.clear()
+    _asked.clear()
     try:
         from core import activity, cadence
         cadence.disarm_all(HOLDER)
@@ -658,12 +766,18 @@ def _beat(chat, body):
             w['wall'] = None                            # the board moved the place itself (its player was rebuilt): no skip
         _did(w, body.get('did'), now)
         w['beside'] = beside
+        asked = _asked_of(k, now, vid)                  # a film she asked for that this board does not have yet
     if not vid:
+        out = {'ok': True}
+        if asked:
+            out['open'] = asked
         if beside:
             _put_away(chat)                             # beside a plain chat: the film's record and her clock end with it
-            return {'ok': True}
+            return out
         st, _poked = _clock(chat, False)                # the shelf: nothing is going by
-        return {'ok': True, 'clock': st} if st else {'ok': True}
+        if st:
+            out['clock'] = st
+        return out
     if w['film'] is None:
         film = sources.resolve(vid)
         if not film:
@@ -734,8 +848,12 @@ def _beat(chat, body):
         waiting = [dict(c) for c in w.get('do') or [] if not c.get('done')]
     if waiting:
         out['do'] = waiting                             # asked of the player and not yet done (the bus word was missed)
+    if asked:
+        out['open'] = asked                             # she asked for another film while this one plays
     if subs in ('none', 'pictures'):
         out['deaf'] = cannot_listen(chat)               # why her ears are no help either: the board says it
+    elif subs == 'heard':
+        out['deaf'] = ears.trouble(w['film']['key'])    # by ear, and the engine could not hear the last stretch: said, not kept quiet
     return out
 
 
@@ -753,7 +871,7 @@ BESIDE_TTL = 90.0           # the activity's lease, renewed on every beat of a f
 REST_S = 30 * 60.0          # a film nobody has played or spoken beside for this long is at REST: the chat is a plain chat again
 CLOCK_TTL = 60.0            # her clock's: shorter, so it is gone before the film's record is
 ARM_EVERY_S = 20.0          # ...and kept alive this often (a beat comes every five seconds)
-_armed = {}                 # chat key -> (when her clock was last armed beside it, for which activity)
+_armed = {}                 # chat key -> (when her clock was last armed beside it, for which activity, with which settings)
 
 
 def _beside(chat) -> bool:
@@ -772,13 +890,16 @@ def _keep_beside(chat, vid, film, board):
         import gameroom_core as gc
         aid = activity.hold(chat, PLUGIN, vid, film['title'], f'board:{board or "page"}', ttl=BESIDE_TTL)
         k, now = _key(chat), _now()
-        if now - _armed.get(k, (0, None))[0] >= ARM_EVERY_S or _armed.get(k, (0, None))[1] != aid:
-            spec = gc.cadence_spec(chat)                # this game's own settings: a plain chat has no session layer
+        spec = gc.cadence_spec(chat)                    # this game's own settings: a plain chat has no session layer
+        at, was, with_spec = _armed.get(k, (0, None, None))
+        # ...and armed again at once when they change (the cadence strip above the film): "every 10 minutes"
+        # holds from the next beat, not from the next keep-alive
+        if now - at >= ARM_EVERY_S or was != aid or with_spec != spec:
             cadence.arm(chat, owner=HOLDER, ttl=CLOCK_TTL, prompt=gc.cadence_prompt(chat, game_id=GAME),
                         title='Movie Night', activity=aid, **spec)
             if len(_armed) > 64:
                 _armed.clear()
-            _armed[k] = (now, aid)
+            _armed[k] = (now, aid, dict(spec))
         return aid
     except Exception as e:                              # a private chat, a room, her clock held by something else
         logger.info(f"[MOVIE] {_label(chat)}: the film is not kept with this chat: {e}")
@@ -957,7 +1078,8 @@ def ghost(chat, said=''):
             return None                                 # the name is another chat's now
         cues, state = said_of(chat, w['film'])         # by ear: what is heard so far (a typed turn never waits for it)
         head = _head(w, _now())
-        said_lines = dialogue(cues, state, w['t'], w['mark'], w['floor'], GHOST_CAP)
+        said_lines = dialogue(cues, state, w['t'], w['mark'], w['floor'], GHOST_CAP,
+                              ear=_ear_of(w['film'], state, w['t'], w['mark'], w['floor']))
         return (f'{head}\n(What the film has said that you have not been shown yet. Your person has heard it; '
                 f'they are talking to you now.)\n{said_lines}')
     try:

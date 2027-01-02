@@ -2,6 +2,12 @@
 # film: its title, where it is, and the lines since her last line, on the
 # ghost rail (never saved; the next turn of her own carries those lines into
 # the chat). Her own turns get nothing here: their cue is the scene.
+#
+# The manifest's `surfaces` must name BOTH "game" and "chat": core withholds a
+# ghost hook from a plugin on a surface it did not name, and a film beside a
+# plain chat (App View) is on "chat". With "game" alone, a person who spoke
+# over a film beside their chat reached her with the frames and not one word
+# of the film (0.13 and 0.14; Krem, 2027-01-01). Off a film this says nothing.
 import logging
 import sys
 from pathlib import Path

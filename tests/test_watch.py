@@ -1016,3 +1016,111 @@ class TestBesideAPlainChat:
         armed.play(30)
         assert activity.live(CHAT) is None and len(armed.turns) == 1
         assert 'compact_activity' not in armed.turns[0]['text'] and watch._watch[watch._key(CHAT)]['beside'] is False
+
+    def test_a_film_she_took_off_a_board_with_no_page_open_is_over_at_once(self, plain):
+        """Her tool's stop: no page sends the shelf's beat, so watch.off does what it would."""
+        from core import activity, cadence
+        plain.play(10, board='glass:speaker')
+        assert activity.live(CHAT) and cadence.status(CHAT)['armed']
+        watch.off(CHAT)
+        assert activity.live(CHAT) is None and cadence.status(CHAT)['armed'] is False
+
+    def test_a_persons_turn_beside_a_plain_chat_is_given_the_film(self, plain):
+        """The hook is asked on the "chat" surface too (the manifest says so), and answers with the film there."""
+        import json
+        from pathlib import Path
+        manifest = json.loads((Path(watch.__file__).parent / 'plugin.json').read_text(encoding='utf-8'))
+        assert set(manifest['surfaces']) == {'game', 'chat'}
+        plain.play(30)
+        said = watch.ghost(CHAT, 'what did he just say?')
+        assert 'Border Run (1999)' in said and 'Line at' in said
+        assert watch.ghost('some-other-chat', 'hello') is None          # off a film it says nothing
+
+    def test_a_change_of_her_pace_holds_from_the_next_beat(self, plain, monkeypatch):
+        """The cadence strip above the film saves the game's settings: her clock is armed with them at the
+        next beat, not at the next keep-alive twenty seconds on."""
+        import sys
+        from core import cadence
+        plain.play(10)
+        assert cadence.status(CHAT)['min_s'] == GAP
+        gc = sys.modules['gameroom_core']
+        was = gc.cadence_spec
+        monkeypatch.setattr(gc, 'cadence_spec', lambda chat: dict(was(chat), min_s=600, max_s=900))
+        plain.beat()
+        st = cadence.status(CHAT)
+        assert st['min_s'] == 600 and st['max_s'] == 900 and st['next_in'] >= 590       # a fresh gap of the new range
+        monkeypatch.setattr(gc, 'cadence_spec', lambda chat: dict(was(chat), mode='off'))
+        plain.beat()
+        assert cadence.status(CHAT)['armed'] is False                                   # "none": she says nothing of her own
+        monkeypatch.setattr(gc, 'cadence_spec', was)
+        plain.beat()
+        assert cadence.status(CHAT)['armed'] is True
+
+
+class TestSheAsksForAFilm:
+    """Her movie_library tool: the film is handed to the chat's board, now or when it opens."""
+
+    @pytest.fixture
+    def said(self, monkeypatch):
+        import sys
+        out = []
+        bus = types.ModuleType('core.event_bus')
+        bus.publish = lambda name, data, **k: out.append((name, data))
+        monkeypatch.setitem(sys.modules, 'core.event_bus', bus)
+        watch._asked.clear()
+        yield out
+        watch._asked.clear()
+
+    def test_a_board_that_is_open_is_told_at_once_and_one_that_opens_later_on_its_beat(self, room, said):
+        assert watch.open_film(CHAT, room.other, wait=0) == 'asked'
+        ((name, word),) = said
+        assert name == 'movie_night_do' and word['chat'] == CHAT and word['do'][0]['action'] == 'open' and word['do'][0]['id'] == room.other
+        shelf_beat = watch.beat(CHAT, {'id': '', 'board': 'tv'})
+        assert shelf_beat['open'] == word['do'][0]                       # the board that just opened is handed it
+        assert watch.beat(CHAT, {'id': '', 'board': 'tv'})['open']['n'] == word['do'][0]['n']      # the same ask: the board takes it once
+
+    def test_a_film_already_playing_is_handed_the_ask_too_and_it_ends_when_a_board_has_the_film(self, room, said):
+        room.beat()
+        watch.open_film(CHAT, room.other, wait=0)
+        assert room.beat()['open']['id'] == room.other                   # the bus word was missed: its next beat says it
+        watch._asked[watch._key(CHAT)]['id'] = room.vid                  # (as if the film she asked for were the one this board has)
+        assert 'open' not in room.beat() and watch._asked == {}
+
+    def test_the_film_that_is_on_is_on(self, room, said):
+        room.beat()
+        assert watch.open_film(CHAT, room.vid, wait=0) == 'on' and said == []
+
+    def test_she_hears_that_a_board_took_it(self, room, said):
+        def board_takes_it(_s):
+            room.beat()
+        assert watch.open_film(CHAT, room.vid, wait=2, sleep=board_takes_it) == 'on'
+
+    def test_an_ask_nobody_took_is_forgotten(self, room, said):
+        watch.open_film(CHAT, room.other, wait=0)
+        room.clock['now'] += watch.OPEN_TTL_S + 1
+        assert 'open' not in watch.beat(CHAT, {'id': '', 'board': 'tv'}) and watch._asked == {}
+
+
+class TestSheCastsOrStops:
+    @pytest.fixture
+    def said(self, monkeypatch):
+        import sys
+        out = []
+        bus = types.ModuleType('core.event_bus')
+        bus.publish = lambda name, data, **k: out.append(data['do'][0])
+        monkeypatch.setitem(sys.modules, 'core.event_bus', bus)
+        watch._asked.clear()
+        yield out
+        watch._asked.clear()
+
+    def test_the_page_is_asked_even_when_the_film_is_on_already(self, room, said):
+        """A film she put on a board is "on" at once (the board's own beats): a page of the chat must still be told, to be its remote."""
+        room.beat()
+        watch.ask_page(CHAT, room.vid)
+        assert said[0]['action'] == 'open' and said[0]['id'] == room.vid
+
+    def test_putting_a_film_away_tells_the_page_and_drops_what_she_asked_for(self, room, said):
+        watch.ask_page(CHAT, room.other)
+        assert watch.close_film(CHAT) is False and said[-1]['action'] == 'shelf' and watch._asked == {}
+        room.beat()
+        assert watch.close_film(CHAT) is True

@@ -45,7 +45,7 @@ const CSS = `
 .mn-tab { border:1px solid var(--border,#2a3040); background:transparent; color:inherit; border-radius:14px; padding:4px 12px; cursor:pointer; }
 .mn-tab.on { border-color:var(--accent,#5ab0ff); box-shadow:0 0 0 1px var(--accent,#5ab0ff); }
 .mn-bar input { flex:1 1 160px; min-width:120px; padding:6px 10px; border-radius:8px; border:1px solid var(--border,#2a3040); background:transparent; color:inherit; }
-.mn-bar select { padding:6px 8px; border-radius:8px; border:1px solid var(--border,#2a3040); background:transparent; color:inherit; }
+.mn-bar select { flex:none; width:auto; padding:6px 26px 6px 8px; border-radius:8px; border:1px solid var(--border,#2a3040); background:transparent; color:inherit; }
 .mn-list { flex:1 1 auto; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
 .mn-row { display:grid; grid-template-columns:1fr auto; grid-template-areas:"title meta" "sub meta"; gap:0 10px; padding:8px 12px; border:1px solid var(--border,#2a3040); border-radius:8px; cursor:pointer; }
 .mn-row:hover { border-color:var(--accent,#5ab0ff); }
@@ -72,6 +72,15 @@ const CSS = `
 .mn-pick-list { flex:1 1 auto; min-height:120px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
 .mn-dir { padding:6px 10px; border-radius:6px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mn-dir:hover { background:rgba(90,176,255,0.12); }
+.mn-pick-list > *, .mn-list > * { flex:none; }
+.mn-dir.going { opacity:0.55; }
+.mn-scan { margin-bottom:10px; font-size:0.9em; color:var(--text-secondary,#8a8fa3); }
+.mn-scan:empty { display:none; }
+.mn-scan-row + .mn-scan-row { margin-top:8px; }
+.mn-scan-bar { height:6px; border-radius:3px; background:var(--border,#2a3040); overflow:hidden; margin-top:5px; }
+.mn-scan-bar i { display:block; height:100%; border-radius:3px; background:var(--accent,#5ab0ff); }
+.mn-scan-bar.going i { width:30%; animation:mn-scan 1.3s ease-in-out infinite alternate; }
+@keyframes mn-scan { from { margin-left:0; } to { margin-left:70%; } }
 .mn-pick-bar { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
 .mn-pick-bar button { border:1px solid var(--border,#2a3040); background:transparent; color:inherit; border-radius:8px; padding:6px 14px; cursor:pointer; }
 .mn-pick-bar button.go { border-color:var(--accent,#5ab0ff); }
@@ -145,6 +154,8 @@ export const game = {
               toolsChecked: false, quiet: 0, unsubs: [busOn('voice_turn_end', herTurnEnds), busOn('movie_night_do', (d) => doThese(d?.do, d?.chat, d?.board))] };
         const me = G;
         G.shelfT = setInterval(() => { if (G === me && !P) sendBeat(null); }, SHELF_MS);
+        G.busy = 'Reading your library…';            // (a folder on a slow disk holds the library's answer: said, not a blank board;
+        shelf(); scanWatch();                        //  no film is on this first shelf, so none can be clicked before the boards are asked)
         let st = ctx.state();
         try {
             // a fresh session: the room has no state for it yet, the reply IS the state
@@ -160,6 +171,7 @@ export const game = {
         let c = await castState();
         if (!c && G === me) c = await castState();                  // once more: a film on a board must not be played here as well
         if (G !== me) return;
+        G.busy = '';                                                // (the films are painted only now: one on a board is not offered here first)
         G.boards = c?.boards || [];
         G.cast = c?.cast || null;
         // a film of this session is on a board (the room was closed and opened again): this page is its remote
@@ -176,6 +188,7 @@ function shut() {
     for (const off of G.unsubs || []) { try { off(); } catch (_) { /* already off */ } }
     clearTimeout(G.again);
     clearInterval(G.shelfT);
+    clearInterval(G.scanT);
     G = null;
 }
 
@@ -267,7 +280,54 @@ async function refresh() {
             const me = G;
             G.again = setTimeout(async () => { if (G !== me) return; await refresh(); if (G === me && !P && !G.picker) shelf(); }, 3000);
         }
+        scanWatch();
     } catch (e) { if (G) { G.files = []; say(e.message, true); } }
+}
+
+// ── a folder or a NAS being read: said while it happens ──────────────────────
+// The first read of a NAS takes as long as its folders are many, and a folder on a slow disk holds the
+// library's own answer. What the server has opened and found so far is asked every second and shown: a bar
+// of how far it is through the top two levels of folders (a stripe that moves while that is not known).
+const reading = () => G.sources.filter(s => s.state === 'reading');
+
+function scanHtml() {
+    const esc = G.ctx.esc, going = G.prog || {};
+    const ids = G.busy ? Object.keys(going) : reading().map(s => s.id);
+    const row = (label, p) => {
+        const found = p ? ` ${p.videos} video${p.videos === 1 ? '' : 's'} in ${p.folders} folder${p.folders === 1 ? '' : 's'} so far.` : '';
+        const bar = p && p.part != null ? `<div class="mn-scan-bar"><i style="width:${Math.round(p.part * 100)}%"></i></div>` : '<div class="mn-scan-bar going"><i></i></div>';
+        return `<div class="mn-scan-row">${label ? `Reading <b>${esc(label)}</b>…` : esc(G.busy)}${found}${bar}</div>`;
+    };
+    return ids.map(id => row(going[id]?.label || srcOf(id)?.label || 'a folder', going[id])).join('') || (G.busy ? row('', null) : '');
+}
+
+function scanPaint() {
+    const el = G?.el.querySelector('#mn-scan');
+    if (!el) return;
+    const html = scanHtml();
+    if (el.dataset.was !== html) { el.dataset.was = html; el.innerHTML = html; }     // (the same words again: the stripe is not started over)
+}
+
+function scanWatch() {
+    if (!G || G.scanT) return;
+    const me = G;
+    const need = () => G === me && !P && (G.busy || reading().length);
+    if (!need()) return;
+    G.scanT = setInterval(async () => {
+        if (!need()) { clearInterval(me.scanT); me.scanT = null; if (G === me) { G.prog = {}; scanPaint(); } return; }
+        let d;
+        try { d = await call('progress'); } catch (_) { return; }       // a blip: the stripe still moves
+        if (G !== me) return;
+        const was = G.prog || {};
+        G.prog = d.reading || {};
+        scanPaint();
+        // a walk that was going has ended: its films are asked for now, not at the next slow look
+        if (!G.busy && reading().some(s => was[s.id] && !G.prog[s.id])) {
+            clearTimeout(G.again);
+            await refresh();
+            if (G === me && !P && !G.picker) shelf();
+        }
+    }, 1000);
 }
 
 // What a source holds is its category (Movies, TV, Sports...): the tabs are the categories in use, in
@@ -353,18 +413,26 @@ function showHtml(key) {
     return out;
 }
 
+// A library of thousands: the shelf paints this many rows and says how many more there are (the search finds
+// the rest). A show's own page is never cut: its episodes are what was asked for.
+const MAX_ROWS = 300;
+const moreHtml = (n) => n > 0 ? `<div class="mn-note">…and ${n} more. Type in the search to find one.</div>` : '';
+
 function rowsHtml(list) {
     const esc = G.ctx.esc;
     if (G.show && !G.q.trim()) { const one = showHtml(G.show); if (one !== null) return one; }
-    if (G.q.trim()) return list.map(f => filmRow(f)).join('');
-    const shows = new Map();
-    let out = '';
+    if (G.q.trim()) return list.slice(0, MAX_ROWS).map(f => filmRow(f)).join('') + moreHtml(list.length - MAX_ROWS);
+    const shows = new Map(), byShow = new Map();
+    for (const f of G.files) if (isEp(f)) { const k = showKey(f); if (!byShow.has(k)) byShow.set(k, []); byShow.get(k).push(f); }
+    let out = '', rows = 0, more = 0;
     for (const f of list) {
-        if (!isEp(f)) { out += filmRow(f); continue; }
-        const key = showKey(f);
-        if (shows.has(key)) continue;                  // the show's row stands where its first episode fell in this order
-        const eps = episodesOf(key), seasons = new Set(eps.map(e => e.ep.season).filter(n => n !== 0)).size;
-        shows.set(key, true);
+        const key = isEp(f) ? showKey(f) : null;
+        if (key && shows.has(key)) continue;           // the show's row stands where its first episode fell in this order
+        if (key) shows.set(key, true);
+        if (rows >= MAX_ROWS) { more++; continue; }
+        rows++;
+        if (!key) { out += filmRow(f); continue; }
+        const eps = byShow.get(key) || [], seasons = new Set(eps.map(e => e.ep.season).filter(n => n !== 0)).size;
         out += `
         <div class="mn-row mn-show" data-show="${esc(key)}">
           <span class="mn-title">📺 ${esc(showName(f))}</span>
@@ -372,7 +440,7 @@ function rowsHtml(list) {
           <span class="mn-meta"><span>${esc(gb(eps.reduce((n, e) => n + e.size, 0)))}</span></span>
         </div>`;
     }
-    return out;
+    return out + moreHtml(more);
 }
 
 function shelf() {
@@ -391,12 +459,15 @@ function shelf() {
         ${w?.id && !w.done ? `<div class="mn-continue" id="mn-continue">▶ Continue <b>${esc(w.title || 'the film')}</b> at ${esc(clock(w.t))}</div>` : ''}
         ${next ? `<div class="mn-continue" id="mn-next">▶ Next episode: <b>${esc(next.title)}</b></div>` : ''}
         <div class="mn-srcs">${sourcesHtml()}</div>
+        <div class="mn-scan" id="mn-scan"></div>
         <div class="mn-bar">
           ${tabs.length > 2 ? `<div class="mn-tabs">${tabs.map(([k, label]) => `<button type="button" class="mn-tab${G.tab === k ? ' on' : ''}" data-tab="${esc(k)}">${esc(label)}</button>`).join('')}</div>` : ''}
           <input id="mn-q" type="search" placeholder="search" value="${esc(G.q)}" autocomplete="off">
           <select id="mn-sort">${[['name', 'A to Z'], ['new', 'newest'], ['size', 'largest']].map(([v, l]) => `<option value="${v}"${G.sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
         </div>
-        <div class="mn-list">${rows || `<div class="mn-note">${!G.sources.length
+        <div class="mn-list">${rows || `<div class="mn-note">${(G.busy || reading().length) && !G.files.length
+            ? ''                                           // being read: the bar above says so, "no video files" is not known yet
+            : !G.sources.length
             ? 'Nothing to watch yet. Press + Folder for a folder on the Sapphire machine, or + NAS for one on a network share: films, TV, sports, your own videos.'
             : (G.files.length ? 'Nothing here matches.' : 'No video files in those folders (five folders deep).')}</div>`}</div>
         <div class="mn-msg${G.bad ? ' bad' : ''}">${esc(G.msg)}</div>
@@ -404,6 +475,7 @@ function shelf() {
         <p class="mn-note">Click a film to watch it here with her. Hold T to talk to her while it plays, or just type in the chat.</p>
         <details class="mn-view" id="mn-view"${G.viewOpen ? ' open' : ''}><summary>How much of a film she keeps in view</summary>${viewHtml()}</details>
       </div></div>`;
+    scanPaint();
     const view = G.el.querySelector('#mn-view');
     view.ontoggle = () => { G.viewOpen = view.open; if (view.open) readView(); };
     G.el.querySelectorAll('.mn-tab').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; G.show = null; store(LS_TAB, G.tab); shelf(); });
@@ -466,14 +538,17 @@ async function nasOpen() {
 
 async function pickerOpen(path, device) {
     const me = G;
+    if (G.picker?.opening) return;                     // one folder at a time: a NAS answers in its own time
+    if (G.picker) G.picker.opening = true; else say(device ? 'Asking the NAS…' : 'Opening…');
     try {
         const d = await call('browse?path=' + encodeURIComponent(path || '') + (device ? '&device=' + encodeURIComponent(device) : ''));
         if (G !== me) return;
         G.picker = { ...d, several: G.picker?.several || !!G.picker?.choose, err: '', said: G.picker?.said || '' };
+        say('');
     } catch (e) {
         if (G !== me) return;
         if (!G.picker) { say(e.message, true); return; }
-        G.picker.err = e.message;
+        G.picker.err = e.message; G.picker.opening = false;
     }
     shelf();
 }
@@ -492,7 +567,7 @@ function pickerPaint() {
               <div class="mn-pick-bar"><button type="button" id="mn-pick-cancel">Cancel</button></div>
             </div>
           </div></div>`;
-        G.el.querySelectorAll('.mn-dir').forEach(d => d.onclick = () => pickerOpen('', d.dataset.device));
+        G.el.querySelectorAll('.mn-dir').forEach(d => d.onclick = () => { d.classList.add('going'); pickerOpen('', d.dataset.device); });
         G.el.querySelector('#mn-pick-cancel').onclick = cancel;
         return;
     }
@@ -522,19 +597,24 @@ function pickerPaint() {
         </div>
       </div></div>`;
     G.el.querySelectorAll('.mn-dir').forEach(d => d.onclick = () => {
-        if (d.dataset.back) { G.picker = null; nasOpen(); } else pickerOpen(d.dataset.path, dev);
+        if (d.dataset.back) { G.picker = null; nasOpen(); return; }
+        if (!k.opening) d.classList.add('going');
+        pickerOpen(d.dataset.path, dev);
     });
     G.el.querySelector('#mn-pick-cancel').onclick = cancel;
     const cat = G.el.querySelector('#mn-pick-cat');
     cat.onchange = () => { k.said = cat.value; };          // said by the person: kept while they walk on through folders
-    G.el.querySelector('#mn-pick-add').onclick = async () => {
-        const me = G;
+    G.el.querySelector('#mn-pick-add').onclick = async (ev) => {
+        const me = G, btn = ev.currentTarget;
+        btn.disabled = true; btn.textContent = 'Adding…';
         try {
             await send('POST', 'sources', dev ? { device: dev, path: k.path, category: cat.value } : { path: k.path, category: cat.value });
             if (G !== me) return;
             G.picker = null;
+            G.busy = 'Reading the new folder…';          // the library's answer waits for a folder's whole walk, and six seconds for a NAS
+            say(''); shelf(); scanWatch();
             await refresh();
-            if (G === me) { say(''); shelf(); }
+            if (G === me) { G.busy = ''; shelf(); }
         } catch (e) { if (G === me && G.picker) { G.picker.err = e.message; shelf(); } }
     };
 }
@@ -782,7 +862,8 @@ const SUBS_WORDS = {
     file: () => 'Her dialogue comes from the subtitle file beside the film.',
     reading: () => 'The subtitles inside the file are still being read.',
     unread: () => "This film's subtitles could not be read just now (its disk or NAS did not answer). It is tried again by itself.",
-    heard: () => 'This film has no subtitles she can read, so she is listening to it: speech-to-text on its sound. Names and odd words may come out wrong. A subtitle file is better if you have one.',
+    heard: (run) => 'This film has no subtitles she can read, so she is listening to it: speech-to-text on its sound. Names and odd words may come out wrong. A subtitle file is better if you have one.'
+        + (run.deaf ? ` Right now she cannot hear it (${run.deaf}); it is tried again by itself.` : ''),
     pictures: (run) => `This film's subtitles are pictures (a Blu-ray's own), which she can't read${run.deaf ? `, and she can't listen either: ${run.deaf}` : ''}. She is going by the picture alone.`,
     none: (run) => `No subtitles for this film, inside it or beside it${run.deaf ? `, and she can't listen either: ${run.deaf}` : ''}. She is going by the picture alone.`,
 };
@@ -1273,7 +1354,16 @@ async function sendBeat(run, leaving = false) {
         const res = await post(API + 'beat', body, leaving, 'POST', leaving ? undefined : stop.signal);
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.clock && G) G.ctx.clock?.(d.clock);          // her clock as the server just left it: the room's pill
-        if (run && P === run && res.ok) { if ('deaf' in d) run.deaf = d.deaf || ''; subsAre(run, d.subs); if (d.do) doThese(d.do); restIs(run, !!d.rest); }
+        if (res.ok && d.open && G && !leaving) openAsked(d.open);    // a film she asked for (the bus word was missed, or this board just opened)
+        if (run && P === run && res.ok) {
+            const deafWas = run.deaf || '';
+            if ('deaf' in d) run.deaf = d.deaf || '';
+            subsAre(run, d.subs);
+            // by ear, and the engine just failed: said once, not left for her to find out at her next line
+            if (d.subs === 'heard' && run.deaf && run.deaf !== deafWas) tell(`She cannot hear the film right now (${run.deaf}). It is tried again by itself.`, true);
+            if (d.do) doThese(d.do);
+            restIs(run, !!d.rest);
+        }
     } catch (_) { /* the next one */ }
     finally {
         clearTimeout(clockT);
@@ -1445,6 +1535,11 @@ async function castPoll(run) {
 // that holds the film does it. A word over the film says who moved it.
 
 function doThese(list, chat, board) {
+    if (G && Array.isArray(list) && chat != null && chat === G.ctx.session()) {
+        const open = list.filter(c => c?.action === 'open').pop();
+        if (open) { openAsked(open); return; }
+        if (list.some(c => c?.action === 'shelf')) { shelfAsked(); return; }
+    }
     const run = P;
     if (!run || !G || !Array.isArray(list) || run.cast) return;      // on a board: its own player does what she asks
     if (chat != null && chat !== G.ctx.session()) return;
@@ -1474,6 +1569,43 @@ function doThese(list, chat, board) {
         }
     }
     if (did) { clearTimeout(run.beatT); sendBeat(run); }
+}
+
+// She put a film on herself (her movie_library tool): the board plays it, as a click on its row would.
+// The ask comes as a bus word to a board that is open, and on a beat's reply to one that just opened
+// beside the chat for it. Each ask is taken once (its number).
+async function openAsked(c) {
+    const me = G, n = Number(c?.n) || 0;
+    if (!G || !c?.id || n <= (G.opened || 0)) return;
+    G.opened = n;
+    // She may have put it on a board's glass (her tool's `on`): this page is then its remote, and must
+    // not play it as well. What is on a board is asked first.
+    const k = await castState();
+    if (G !== me) return;
+    if (k) { G.boards = k.boards || []; G.cast = k.cast || null; }
+    const onBoard = !!(G.cast && G.cast.id === c.id);
+    if (P && P.id === c.id && !!P.cast === onBoard) return;          // it is on already, where she put it
+    if (P) {
+        const run = P;
+        if (run.cast && !onBoard) await castStop(run, false);        // as the shelf button: the other film leaves the board too
+        if (G !== me) return;
+        if (onBoard) run.cast = null;                                // (this page played it itself: its leaving must not take it off the board she just put it on)
+        teardown();
+    }
+    if (!G.files.some(x => x.id === c.id)) await refresh();          // the library not read yet, or a file added since
+    if (G !== me || P) return;
+    G.picker = null;
+    if (!G.files.some(x => x.id === c.id)) { shelf(); say('She asked for a film that is not on the shelf.', true); return; }
+    play(c.id);
+    if (P) tell('She put this on.', false, 5000);
+}
+
+// She put the film away (her tool's stop): back to the shelf, as the shelf button.
+function shelfAsked() {
+    if (!G || !P) return;
+    P.cast = null;                                                   // (a film she took off its board is off it already)
+    teardown();
+    refresh().then(() => G && !P && shelf());
 }
 
 function beatSoon(run) {
@@ -1780,6 +1912,8 @@ function typedLines(run) {
 async function sendTalk(run, item) {
     const ctx = G?.ctx;
     if (!ctx) { putBack(item.text, item.chat); return; }
-    const sent = await ctx.sendTurn({ text: item.text, images: item.images, refocus: !!item.refocus, queue: true });
+    // glance: the frames are what is on the screen as the person speaks, shown to her for this turn only (as
+    // her own lines' frames are). Sent as pasted pictures they stayed in the chat and rode the next three turns.
+    const sent = await ctx.sendTurn({ text: item.text, images: item.images, refocus: !!item.refocus, queue: true, glance: true });
     if (sent === false) putBack(item.text, item.chat);               // the room closed under it: back in the box
 }

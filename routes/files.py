@@ -47,6 +47,11 @@ def library(**_):
     return {'sources': srcs, 'files': files, 'categories': [{'id': k, 'label': v} for k, v in sources.CATEGORIES]}
 
 
+def progress(**_):
+    """A folder or a NAS being read for the shelf right now: how far each walk is."""
+    return {'reading': sources.progress()}
+
+
 def devices(**_):
     return sources.devices()
 

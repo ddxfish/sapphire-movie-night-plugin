@@ -114,6 +114,24 @@ def heard(key):
         return list(f['cues'])
 
 
+def unheard(key, lo, t):
+    """Of [lo, t] of this film: '' = all of it is heard; 'behind' = some of it is still to be heard (the
+    thread is at it, or will be at the next beat); else why it could not be heard, in the engine's own
+    words, for as long as it is not tried again."""
+    f = _film(key)
+    with _lock:
+        gaps = _missing(f['done'], max(0.0, lo), t)
+        why = f['why'] if time.time() < f['again'] else ''
+    return '' if not gaps else (why or 'behind')
+
+
+def trouble(key):
+    """Why the last stretch tried could not be heard, while it is not tried again; '' = no trouble."""
+    f = _film(key)
+    with _lock:
+        return f['why'] if time.time() < f['again'] else ''
+
+
 def _missing(done, a, b):
     """The parts of [a, b] no finished stretch covers, in order."""
     out, at = [], a

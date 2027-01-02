@@ -284,3 +284,55 @@ def test_a_canned_phrase_somewhere_in_a_whole_stretch_does_not_drop_the_stretch(
     assert ears.catch_up(film, 10, 30, wait=20) is True and ears.heard(film['key'])[0]['text'] == block
     engine.transcribe_segments = lambda path, **k: [SimpleNamespace(text='Thanks for watching!', no_speech_prob=0.0)]
     assert ears.catch_up(film, 31, 39, wait=20) is True and len(ears.heard(film['key'])) == 1     # the phrase alone: still dropped
+
+
+def test_by_ear_she_is_told_which_it_is_nothing_said_not_heard_yet_or_not_hearable():
+    """Krem, 2027-01-01: "she got the transcript only when cadence fired, not when I spoke to her." Her own
+    line waits for the stretch to be heard and a person's turn never does; and a turn right after her own
+    line has nothing new in it. Both were told to her as "Nothing made out in this stretch"."""
+    cues = [{'start': 100.0, 'end': 102.0, 'text': 'Nobody move.'}]
+    nothing_new = watch.dialogue(cues, 'heard', 300.0, 250.0, -1.0, 2000)
+    assert nothing_new.startswith('No dialogue since your last line.') and 'by ear' in nothing_new
+    assert 'Nothing made out' not in nothing_new
+    behind = watch.dialogue(cues, 'heard', 300.0, 250.0, -1.0, 2000, ear='behind')
+    assert 'still being listened to: no words for it yet' in behind and 'No dialogue' not in behind
+    failed = watch.dialogue([], 'heard', 300.0, 250.0, -1.0, 2000, ear='RuntimeError: the engine is down')
+    assert 'could not be heard just now (RuntimeError: the engine is down)' in failed
+    some = watch.dialogue(cues, 'heard', 110.0, 90.0, -1.0, 2000, ear='behind')
+    assert 'Nobody move.' in some and some.endswith('(The newest seconds: this stretch is still being listened to: no words for it yet.)')
+    assert 'Nothing made out' in watch.dialogue([], 'heard', 110.0, 90.0, -1.0, 2000)       # all of it heard, and no word in it
+    assert watch.dialogue(cues, 'file', 300.0, 250.0, -1.0, 2000, ear='behind') == 'No dialogue since your last line.'
+
+
+def test_what_is_not_heard_of_a_stretch_is_known_and_why(film, engine):
+    key = film['key']
+    assert ears.unheard(key, 0, 30) == 'behind' and ears.trouble(key) == ''
+    assert ears.catch_up(film, 0, 30, wait=5) is True
+    assert ears.unheard(key, 0, 30) == '' and ears.unheard(key, 0, 39) == 'behind'
+    engine.fail = True
+    assert ears.catch_up(film, 30, 39, wait=5) is False
+    assert ears.unheard(key, 0, 39) == 'RuntimeError: the engine is down' == ears.trouble(key)
+    assert ears.unheard(key, 0, 30) == ''                       # what was heard stays heard
+
+
+def test_a_persons_turn_is_told_the_stretch_is_not_heard_yet_not_that_nothing_was_made_out(film, engine, monkeypatch):
+    monkeypatch.setattr(watch, 'cannot_listen', lambda chat: '')
+    monkeypatch.setattr(watch, '_ours', lambda chat: True)
+    k = watch._key('couch')
+    w = watch._fresh('vid')
+    w.update(film=dict(film, title='Talkie (1978)'), t=20.0, dur=40.0, seen=watch._now(), mark=-1.0, floor=-1.0)
+    monkeypatch.setitem(watch._watch, k, w)
+    said = watch.ghost('couch', 'what did he just say?')
+    assert 'still being listened to: no words for it yet' in said and 'Nothing made out' not in said
+    ears.catch_up(film, 0, 20, wait=5)
+    assert 'Nobody move.' in watch.ghost('couch', 'what did he just say?')
+
+
+def test_the_sound_is_found_by_the_files_own_index_not_the_sound_tracks():
+    """A Matroska file indexes its picture only. Asked for a place on the SOUND track it read the file from
+    its start to get there (842 MB for one stretch late in a film): on a NAS no stretch was heard in time."""
+    from pathlib import Path
+    src = (Path(eyes.__file__).parent / 'eyes.py').read_text(encoding='utf-8')
+    body = src[src.index('def audio_wav('):src.index('# ── what she is shown')]
+    assert 'c.seek(max(0, int((start + zero - 2.0) * av.time_base)), backward=True, any_frame=False)' in body
+    assert 'stream=s' not in body

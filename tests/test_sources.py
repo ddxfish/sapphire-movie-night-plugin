@@ -283,3 +283,67 @@ class TestCategories:
     def test_the_picker_offers_a_guess_for_the_folder_it_shows(self, tmp_path):
         (tmp_path / 'TV Shows').mkdir()
         assert sources.browse(str(tmp_path / 'TV Shows'))['category'] == 'tv'
+
+
+class TestReading:
+    """A folder or a NAS being read says how far it is: the shelf's bar."""
+
+    def _told_at_each(self, src, monkeypatch, deep):
+        seen, real = [], films.Local.list
+
+        def listed(place, folder):
+            if folder.count('/') == deep - 1 and folder:      # about to open a folder of that level: what the shelf is told now
+                seen.append(sources.progress()[src['id']])
+            return real(place, folder)
+        monkeypatch.setattr(films.Local, 'list', listed)
+        return seen
+
+    def test_a_walk_says_what_it_has_found_and_how_far_it_is(self, store, tmp_path, monkeypatch):
+        for n in 'abcd':
+            (tmp_path / 'lib' / n).mkdir(parents=True)
+            (tmp_path / 'lib' / n / f'{n}.mp4').write_bytes(b'x')
+        src = sources.add_folder(str(tmp_path / 'lib'))
+        seen = self._told_at_each(src, monkeypatch, 1)
+        assert len(sources.scan()) == 4
+        assert [p['part'] for p in seen] == [0.0, 0.25, 0.5, 0.75]
+        assert [p['videos'] for p in seen] == [0, 1, 2, 3]
+        assert seen[-1]['folders'] == 5 and seen[0]['label'] == 'lib'
+        assert sources.progress() == {}                       # over: nothing is being read
+
+    def test_the_second_level_of_folders_moves_the_bar_too(self, store, tmp_path, monkeypatch):
+        for top, names in (('Movies', 'ab'), ('TV', 'cd')):    # a share added whole: its two folders alone would be two steps
+            for n in names:
+                (tmp_path / 'lib' / top / n).mkdir(parents=True)
+                (tmp_path / 'lib' / top / n / f'{n}.mp4').write_bytes(b'x')
+        src = sources.add_folder(str(tmp_path / 'lib'))
+        seen = self._told_at_each(src, monkeypatch, 2)
+        sources.scan()
+        assert [p['part'] for p in seen] == [0.0, 0.25, 0.5, 0.75]
+
+    def test_a_folder_of_files_alone_has_no_part_to_say(self, library):
+        track = [[0, 0], [0, 0]]
+        films.walk(films.Local(Path(library['path']) / 'Classics'), '', 'f1', 0, [], None, track)
+        assert track == [[0, 0], [0, 0]]                      # no folders in it: the shelf shows the moving stripe
+
+    def test_a_walk_that_fails_is_not_left_as_being_read(self, store, monkeypatch):
+        def down(src):
+            raise OSError('It did not answer.')
+        monkeypatch.setattr(sources, 'place', down)
+        assert sources._scan_one({'id': 'n1', 'kind': 'device', 'label': 'nas'}) == ([], 'It did not answer.')
+        assert sources.progress() == {}
+
+    def test_the_route_gives_counts_and_labels_and_no_file_name(self, library, monkeypatch):
+        import importlib
+        routes = importlib.import_module('routes.files')
+        assert routes.progress() == {'reading': {}}
+        seen, real = [], films.Local.list
+
+        def listed(place, folder):
+            if folder == 'Classics':
+                seen.append(routes.progress())
+            return real(place, folder)
+        monkeypatch.setattr(films.Local, 'list', listed)
+        sources.forget_scans()
+        sources.scan()
+        (row,) = seen[0]['reading'].values()
+        assert set(row) == {'label', 'videos', 'folders', 'part'} and row['label'] == 'movies'

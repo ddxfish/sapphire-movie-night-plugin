@@ -96,3 +96,55 @@ def test_typed_lines_are_taken_only_in_the_chat_the_film_is_beside():
 
 def test_the_host_is_told_when_a_film_is_on():
     assert "G.ctx.film?.({ key: run.id, title: run.title });" in JS and "G?.ctx.film?.(null);" in body('teardown')
+
+
+def test_a_row_of_a_scrolling_list_keeps_its_height():
+    """A flex column squeezes a row whose overflow is hidden once the rows are taller than the list: with
+    forty folders on a NAS each name was a sliver (2027-01-01)."""
+    assert '.mn-pick-list > *, .mn-list > * { flex:none; }' in JS
+
+
+def test_a_library_being_read_is_not_called_empty():
+    shelf = body('shelf')
+    assert shelf.index('reading().length) && !G.files.length') < shelf.index('No video files in those folders')
+    assert 'id="mn-scan"' in shelf and "call('progress')" in body('scanWatch')
+
+
+def test_the_first_shelf_holds_no_film_until_the_boards_are_asked():
+    at = JS.index('async mount(el, ctx)')
+    mount = JS[at:JS.index('unmount()', at)]
+    assert mount.index('shelf(); scanWatch();') < mount.index('await refresh()') < mount.index('castState()') < mount.index("G.busy = '';")
+
+
+def test_the_shelf_paints_a_capped_list():
+    rows = body('rowsHtml')
+    assert 'MAX_ROWS' in rows and 'moreHtml(' in rows and 'const MAX_ROWS = 300;' in JS
+
+
+def test_a_film_she_asked_for_is_played_once_and_from_either_door():
+    """Her movie_library tool: the bus word for an open board, a beat's reply for one that just opened."""
+    do, asked, beat = body('doThese'), body('openAsked'), body('sendBeat')
+    assert do.index("c?.action === 'open'") < do.index('const run = P;')            # taken on the shelf too, where no film is on
+    assert 'chat === G.ctx.session()' in do[:do.index('const run = P;')]            # and only for the chat this board is beside
+    assert 'n <= (G.opened || 0)' in asked and 'play(c.id)' in asked
+    assert 'd.open' in beat and 'openAsked(d.open)' in beat
+
+
+def test_a_typed_lines_frames_are_a_glance_not_a_pasted_picture():
+    """As her own lines' frames are: hers for the turn. Pasted, each stayed in the chat and rode three more turns."""
+    assert 'queue: true, glance: true });' in body('sendTalk')
+
+
+def test_a_film_she_put_on_a_board_is_not_played_by_the_page_as_well():
+    """Her tool's `on`: the board is asked what is on a glass before it plays anything, and a page that was
+    playing the film itself lets go of it without taking it off the board she just put it on."""
+    asked = body('openAsked')
+    assert asked.index('await castState()') < asked.index('play(c.id)')
+    assert asked.index('if (onBoard) run.cast = null;') < asked.index('teardown();')
+    assert "c?.action === 'shelf'" in body('doThese') and 'teardown();' in body('shelfAsked')
+
+
+def test_beside_a_chat_the_board_names_its_game_so_the_host_draws_its_cadence_strip():
+    index = (Path(__file__).parent.parent / 'app' / 'index.js').read_text(encoding='utf-8')
+    assert "game: 'movie-night'," in index[index.index('const room = beside(el, {'):]
+    assert 'G.ctx.clock?.(d.clock)' in body('sendBeat')            # her clock as the server left it: the strip's "next in"

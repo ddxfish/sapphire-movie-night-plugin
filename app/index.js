@@ -37,6 +37,7 @@ export async function render(el, ctx) {
         const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
         const room = beside(el, {
             session: chat.name, state: st,
+            game: 'movie-night',                     // the cadence strip at the top of the column: her pace, set here
             // where you are in which film: this plugin's own door (the room's verb needs a session)
             checkpoint: (args, leaving) => fetch(API + 'at', {
                 method: 'POST', keepalive: !!leaving, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },

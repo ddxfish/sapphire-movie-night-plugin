@@ -66,6 +66,7 @@ _lock = threading.Lock()
 _walks = {}                                   # source id -> its lock: one walk of a folder at a time, a second asker waits for its result
 _busy = {}                                    # source id -> the thread walking that device now
 _scans = {}                                   # source id -> (expires, where, entries, why it could not be read)
+_going = {}                                   # source id -> (label, entries, opened, track) of a walk going on now: progress()
 _films = {}                                   # film id -> (expires, film): films on devices
 _doors = {}                                   # device id -> (expires, door)
 
@@ -260,14 +261,36 @@ def remove(sid):
 
 
 def _scan_one(src):
-    """(entries, why) of one source, walked now."""
-    entries = []
+    """(entries, why) of one source, walked now. While it walks, progress()
+    says how far it is."""
+    entries, opened, track = [], [0], [[0, 0], [0, 0]]
+    with _lock:
+        _going[src['id']] = (src.get('label', ''), entries, opened, track)
     try:
-        films.walk(place(src), '', src['id'], 0, entries)
+        films.walk(place(src), '', src['id'], 0, entries, opened, track)
     except (OSError, ValueError) as e:
         return [], (str(e) or 'It did not answer.') if src['kind'] == 'device' else ''
+    finally:
+        with _lock:
+            _going.pop(src['id'], None)
     entries.sort(key=lambda e: (e['title'].lower(), e['name'].lower()))
     return entries, ''
+
+
+def progress():
+    """The walks going on now, for the shelf's bar: {source id: {label,
+    videos, folders, part}}. Counts and the source's own label, never a
+    file's name. part: how far through the folders of its top two levels,
+    0 to 1, or None while that is not known (the top has not answered yet,
+    or holds no folders)."""
+    with _lock:
+        going = dict(_going)
+    out = {}
+    for sid, (label, entries, opened, track) in going.items():
+        (d0, n0), (d1, n1) = track[0], track[1]
+        part = round(min(1.0, (d0 + (d1 / n1 if n1 else 0)) / n0), 3) if n0 else None
+        out[sid] = {'label': label, 'videos': len(entries), 'folders': opened[0], 'part': part}
+    return out
 
 
 def _kept(sid, where, fresh=True):
